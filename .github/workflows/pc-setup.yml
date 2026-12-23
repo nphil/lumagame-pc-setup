@@ -1,0 +1,44 @@
+name: PC setup
+
+# The one-time setup of a gaming PC (game/pc/setup.ps1), rehearsed on a disposable Windows machine. Written in LumaTV and copied by its
+# .gitea/workflows/pc-setup.yml to nphil/lumagame-pc-setup, the only place it runs.
+on:
+  workflow_dispatch:
+  push:
+    paths: [game/pc/**, .github/workflows/pc-setup.yml]
+
+permissions:
+  contents: read
+
+jobs:
+  games:
+    if: github.repository == 'nphil/lumagame-pc-setup'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    defaults:
+      run:
+        working-directory: game/pc
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+      - run: bun install && bun run typecheck && bun test
+  windows:
+    if: github.repository == 'nphil/lumagame-pc-setup'
+    runs-on: windows-2025
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        beside: ['', -BesideSunshine]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Set up, sign in, leave and come back
+        shell: powershell   # Windows PowerShell 5.1, the one every PC has
+        run: ./game/pc/test.ps1 ${{ matrix.beside }}
+      - if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: screen${{ matrix.beside }}
+          path: C:\Users\Public\screen.png
+          if-no-files-found: ignore
+          retention-days: 3

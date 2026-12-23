@@ -1,0 +1,44 @@
+{
+  "name": "@nphil/plugin-own-games",
+  "version": "0.1.0",
+  "description": "Punktfunk plugin: lists the games of one folder on the PC, a folder a game, in folders named after consoles.",
+  "license": "MIT",
+  "type": "module",
+  "module": "./index.ts",
+  "main": "./index.ts",
+  "files": [
+    "index.ts",
+    "entry.ts",
+    "games/about.ts",
+    "games/files.ts",
+    "games/folder.ts",
+    "games/game.ts",
+    "games/icon.ts",
+    "games/known.ts"
+  ],
+  "dependencies": {
+    "@punktfunk/host": "^0.6.0",
+    "@punktfunk/plugin-kit": "^0.16.1",
+    "effect": "4.0.1"
+  },
+  "punktfunk": {
+    "schema": 1,
+    "id": "own-games",
+    "network": true,
+    "reads": [
+      "C:\\ProgramData\\LumaGame"
+    ],
+    "exec": {
+      "play": {
+        "exe": "C:\\ProgramData\\LumaGame\\play.exe",
+        "args": [
+          "play",
+          "{args}"
+        ],
+        "params": {
+          "args": "args"
+        }
+      }
+    }
+  }
+}
