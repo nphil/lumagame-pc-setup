@@ -18,6 +18,7 @@ using System.Drawing;
 using System.IO;
 using System.Reflection;
 using System.Runtime.InteropServices;
+using System.Security.AccessControl;
 using System.Security.Principal;
 using System.Threading;
 using System.Windows.Forms;
@@ -308,9 +309,14 @@ static class Accounts {
     /// They take memory and time from a game. Tasks are not among them. The account may not write this itself, and Windows reads it at a sign-in.
     public static void StartsNothing(string name) {
         if (SessionOf(name) < 0) return;   // its settings are there only while it is signed in
-        string its = new NTAccount(name).Translate(typeof(SecurityIdentifier)).Value;
-        foreach (string what in new[] { "DisableLocalMachineRun", "DisableCurrentUserRun", "NoCommonGroups" })
-            Registry.SetValue(@"HKEY_USERS\" + its + @"\Software\Microsoft\Windows\CurrentVersion\Policies\Explorer", what, 1);
+        var its = new NTAccount(name).Translate(typeof(SecurityIdentifier));
+        foreach (string what in new[] { "DisableLocalMachineRun", "DisableCurrentUserRun" })
+            Registry.SetValue(@"HKEY_USERS\" + its.Value + @"\Software\Microsoft\Windows\CurrentVersion\Policies\Explorer", what, 1);
+        // There is no such policy for everybody's Startup folder, so this account may not look into it.
+        var folder = new DirectoryInfo(Environment.GetFolderPath(Environment.SpecialFolder.CommonStartup));
+        var rules = folder.GetAccessControl();
+        rules.AddAccessRule(new FileSystemAccessRule(its, FileSystemRights.ListDirectory, InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit, PropagationFlags.None, AccessControlType.Deny));
+        folder.SetAccessControl(rules);
     }
 
     /// The session on the screen. While one takes over from another there is none for a moment.
