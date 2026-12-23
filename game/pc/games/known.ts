@@ -70,7 +70,6 @@ const ALWAYS = [
   "system/graphics:fullscreen=1",
   "system/graphics:fullscreen_mode=1", // Borderless
   "system/graphics:output_res=3840x2160",
-  "system/detail:view_distance_preset=5", // Ultra
   "system/shadows:shadow_resolution=3", // Highest
   "system/graphics:nvidia_reflex=2", // On + Boost
   "system/hdr:hdr=2", // Native, the game's own
@@ -90,6 +89,7 @@ const ALWAYS = [
 const SHARP = [
   ...ALWAYS,
   "system/graphics:resolution=83%",
+  "system/detail:view_distance_preset=6", // Extreme
   "system/graphics:vsync=0", // Auto: no wait and no tearing
   "system/graphics:frame_rate_cap=2", // 60
   "system/graphics:frame_generation=0", // Off
@@ -97,6 +97,7 @@ const SHARP = [
 
 /** Every second frame is Nvidia's own, by way of Streamline (../frames.cs). */
 const MADE_UP = [
+  "system/detail:view_distance_preset=5", // Ultra
   "system/graphics:frame_generation=2", // Fixed
   "system/graphics:frame_generation_multiplier=2",
   "system/graphics:frame_generation_by=0", // DLSS FG

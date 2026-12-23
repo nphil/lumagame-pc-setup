@@ -410,7 +410,7 @@ Must 'it is on the TV and in front' (Until 30 { Noted 'the game is on the TV, in
 Must 'the administrator Steam wanted was refused, and the word about it sent away' (Noted 'Windows says: ')
 Must 'Steam finds on its list what Windows has, and nothing else' ("$((Get-Item "$valve\Apps\CommonRedist\vcredist\2022").GetValueNames())" -eq 'x64 14.0.1.0')
 # What Punktfunk says of it: 'window' once it is on the screen, nothing or 'exited' when it is over. A start before that would be of one that runs.
-function State { "$(((& curl.exe -sSk -H "Authorization: Bearer $token" $at/status | ConvertFrom-Json).games | Where-Object app_id -eq 'steam:400').state)" }
+function State($id = 'steam:400') { "$(((& curl.exe -sSk -H "Authorization: Bearer $token" $at/status | ConvertFrom-Json).games | Where-Object app_id -eq $id).state)" }
 Must 'and only then on the screen for Punktfunk, which did not start it' (Until 20 { (State) -eq 'window' })
 Set-Content $tv $usual
 As-Game 'tsdiscon.exe'
@@ -451,7 +451,7 @@ To-Start $zelda.id
 Ask launch
 Must 'Longshot runs with frame generation beside it' (Until 40 { (Open longshot-game).Count -eq 1 -and (Has-Frames) })
 Ask end
-Must 'and ends' (Until 40 { (Open longshot-game).Count -eq 0 -and (Open play).Count -eq 0 })
+Must 'and ends' (Until 40 { (Open longshot-game).Count -eq 0 -and (Open play).Count -eq 0 -and (State $zelda.id) -in '', 'exited' })
 Must 'it is on the list once for each way to play it' (Until 120 {
     @(& curl.exe -sSk -H "Authorization: Bearer $token" $at/library | ConvertFrom-Json | ForEach-Object { $_ } | Where-Object id -like 'own-games:*').Count -eq 3
 })
@@ -461,7 +461,7 @@ Stop-Process -Name steam -Force
 Ask launch
 Must 'Longshot is as its makers give it once the owner took that back' (Until 40 { (Open longshot-game).Count -eq 1 -and -not (Test-Path "$build\winmm.dll") -and -not (Test-Path "$build\sl.interposer.dll") })
 Ask end
-Must 'and ends once more' (Until 40 { (Open longshot-game).Count -eq 0 -and (Open play).Count -eq 0 })
+Must 'and ends once more' (Until 40 { (Open longshot-game).Count -eq 0 -and (Open play).Count -eq 0 -and (State $zelda.id) -in '', 'exited' })
 To-Start 'steam:400'
 Ask launch
 Must 'Steam is asked for it once more' (Until 30 { Test-Path C:\Users\Public\steam.txt })
