@@ -136,6 +136,9 @@ Write-Host '== setting up'
 & $setup -Password $password @own
 Must 'the account is there and no administrator' ((Get-LocalUser Game).Enabled -and -not (Get-LocalGroupMember -SID 'S-1-5-32-544' | Where-Object Name -like '*\Game'))
 Must 'its password is not in the registry' ($null -eq (Get-ItemProperty $winlogon).DefaultPassword)
+$picture = [Drawing.Image]::FromFile((Get-ItemProperty "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\AccountPicture\Users\$((Get-LocalUser Game).SID)").Image96)
+Must 'it has a picture' ($picture.Width -eq 96)
+$picture.Dispose()
 Must 'Punktfunk runs' ((Get-Service PunktfunkHost).Status -eq 'Running')
 $exe = ((Get-CimInstance Win32_Service -Filter "Name='PunktfunkHost'").PathName -replace '^"([^"]+)".*', '$1')
 $token = (Get-Content "$env:ProgramData\punktfunk\mgmt-token" -Raw).Trim() -replace '^.*=', ''
@@ -187,12 +190,36 @@ Must 'and gives a PIN' ($again -match 'PIN  \d{4} ')
 Write-Host '== the account signs in by itself'
 quser 2>&1 | Out-String | Write-Host
 Set-ItemProperty $winlogon ForceAutoLogon 1 -Type DWord   # Windows signs in once per start; this lets it happen again without one
+# What installers leave behind for every account. Each notes that it was started, and for whom.
+$noted = 'C:\Users\Public\starts'
+New-Item -ItemType Directory $noted | Out-Null
+& icacls.exe $noted /grant '*S-1-5-32-545:(OI)(CI)M' /Q | Out-Null
+Set-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Run' Rehearsal "cmd /c echo x> $noted\everybody-%USERNAME%.txt"
+Set-Content "$env:ProgramData\Microsoft\Windows\Start Menu\Programs\Startup\rehearsal.cmd" "echo x> $noted\folder-%USERNAME%.txt" -Encoding ascii
+Disable-ScheduledTask 'LumaGame lock on wake' | Out-Null   # it stops them, and the first time they are to start
 $console = [Screen]::WTSGetActiveConsoleSessionId()
 Write-Host "console session $console, this job runs in session $((Get-Process -Id $PID).SessionId)"
 if ((Get-Process -Id $PID).SessionId -eq $console) { tsdiscon $console } else { rwinsta $console }
 Must 'Game signs in without a hand' (Until 120 { Session })
 $game = Session
 Must 'it is on the screen' (Until 30 { [Screen]::WTSGetActiveConsoleSessionId() -eq $game })
+Must "what starts in every account starts in this one too" (Until 120 { Test-Path "$noted\everybody-Game.txt" })
+Must "and what lies in everybody's Startup folder" (Until 60 { Test-Path "$noted\folder-Game.txt" })
+$hive = "Registry::HKEY_USERS\$((Get-LocalUser Game).SID)\Software\Microsoft\Windows\CurrentVersion"
+Enable-ScheduledTask 'LumaGame lock on wake' | Out-Null
+Start-ScheduledTask 'LumaGame lock on wake'
+Must 'the companion puts an end to that' (Until 30 { (Get-ItemProperty "$hive\Policies\Explorer" -ErrorAction SilentlyContinue).DisableCurrentUserRun -eq 1 })
+if (-not (Test-Path "$hive\Run")) { New-Item "$hive\Run" | Out-Null }
+Set-ItemProperty "$hive\Run" Rehearsal "cmd /c echo x> $noted\own-%USERNAME%.txt"
+Remove-Item "$noted\*"
+logoff $game
+Must 'it signs out' (Until 60 { (Session) -ne $game })
+Must 'and in again' (Until 120 { Session })
+$game = Session
+Must 'it is on the screen' (Until 30 { [Screen]::WTSGetActiveConsoleSessionId() -eq $game })
+Must 'with the program that keeps the screens black' (Until 90 { (Get-Process rest -ErrorAction SilentlyContinue).SessionId -eq $game })
+Start-Sleep 45   # Windows takes its time with the others, 10 s and more
+Must "and nothing else starts by itself$((Get-ChildItem $noted).Name | ForEach-Object { ", but $_" })" (-not (Get-ChildItem $noted))
 Set-ItemProperty $winlogon ForceAutoLogon 0 -Type DWord
 Must 'Punktfunk calls it ready' (Until 60 { (Seen).seat.state -eq 'ready' })
 
@@ -317,6 +344,8 @@ Write-Host "after $([int]((Get-Date) - $gone).TotalSeconds) s"
 Dark 'with a black screen'
 Must 'not locked, now or when it wakes' ([Screen]::Flags($game) -eq 1 -and (Until 30 { -not (LocksOnWake) }))
 Must 'and Play finds it ready' (Until 60 { (Seen).seat.state -eq 'ready' })
+# An earlier leaving may have brought it back. This one's turn comes two minutes after it all the same, and not amid what follows.
+while (((Get-Date) - $gone).TotalSeconds -lt 130) { Start-Sleep 1 }
 
 Write-Host '== a game the TV left open, and somebody at the PC meanwhile'
 function Ask($what) { & curl.exe -sSk -X POST -H "Authorization: Bearer $token" -H 'Content-Type: application/json' --data-binary "@$env:TEMP\start.json" "$at/game/$what" }

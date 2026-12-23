@@ -7,7 +7,7 @@
 //   play.exe beside GAME the same for a game that is open and has nobody beside it any more
 //   rest.exe bring NAME  as the system, two minutes after somebody left the screen or locked it: the account back in front
 //   rest.exe lock NAME   as the system, whenever an account comes to the screen or leaves it: Windows locks what is in front when the PC
-//                        wakes, except this account, whose lock the TV would show
+//                        wakes, except this account, whose lock the TV would show; and from its next sign-in on nothing starts in it by itself
 // play.exe is a copy of rest.exe. With a game Punktfunk ends every program of the companion's name that started after Play, and the one that
 // stays does when the PC was off: Play is what starts the PC then.
 using System;
@@ -18,6 +18,8 @@ using System.Drawing;
 using System.IO;
 using System.Reflection;
 using System.Runtime.InteropServices;
+using System.Security.AccessControl;
+using System.Security.Principal;
 using System.Threading;
 using System.Windows.Forms;
 using Microsoft.Win32;
@@ -26,7 +28,7 @@ static class Program {
     [STAThread]
     static void Main(string[] args) {
         if (args.Length == 2 && args[0] == "bring") { Accounts.Bring(args[1]); return; }
-        if (args.Length == 2 && args[0] == "lock") { Accounts.Lock(args[1]); return; }
+        if (args.Length == 2 && args[0] == "lock") { Accounts.Lock(args[1]); Accounts.StartsNothing(args[1]); return; }
         if (args.Length > 1 && (args[0] == "play" || args[0] == "beside")) {
             Native.SetProcessDpiAwarenessContext(new IntPtr(-4));
             bool isNew = args[0] == "play";
@@ -301,6 +303,20 @@ static class Accounts {
             Native.PowerWriteACValueIndex(IntPtr.Zero, ref plan, ref none, ref onWake, ask);
         }
         Native.Plan = Native.Plan;   // what was written counts from the next time a plan is chosen, be it the same one
+    }
+
+    /// Installers have their program start in every account: a browser, an updater, a window that says the network belongs to somebody else.
+    /// They take memory and time from a game. Tasks are not among them. The account may not write this itself, and Windows reads it at a sign-in.
+    public static void StartsNothing(string name) {
+        if (SessionOf(name) < 0) return;   // its settings are there only while it is signed in
+        var its = new NTAccount(name).Translate(typeof(SecurityIdentifier));
+        foreach (string what in new[] { "DisableLocalMachineRun", "DisableCurrentUserRun" })
+            Registry.SetValue(@"HKEY_USERS\" + its.Value + @"\Software\Microsoft\Windows\CurrentVersion\Policies\Explorer", what, 1);
+        // There is no such policy for everybody's Startup folder, so this account may not look into it.
+        var folder = new DirectoryInfo(Environment.GetFolderPath(Environment.SpecialFolder.CommonStartup));
+        var rules = folder.GetAccessControl();
+        rules.AddAccessRule(new FileSystemAccessRule(its, FileSystemRights.ListDirectory, InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit, PropagationFlags.None, AccessControlType.Deny));
+        folder.SetAccessControl(rules);
     }
 
     /// The session on the screen. While one takes over from another there is none for a moment.
