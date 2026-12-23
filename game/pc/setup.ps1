@@ -4,7 +4,7 @@
 #   & ([scriptblock]::Create((irm https://forge.invalid/pc/setup.ps1))) -Check
 # Games without a store come from the folder in $env:GAMES_FOLDER; $env:GAMES_ONLY names the ones to list, when not all of them.
 # $env:FRAME_GENERATION = 'on' gives Nvidia's frame generation to games on an RTX 20 or 30, by a mod Nvidia has no part in (frames.cs); 'off' takes
-# it away again. All three are remembered.
+# it away again. Longshot gets Nvidia's files for it from Nvidia, under the licences in that download, which 'on' accepts. All three are remembered.
 param([switch]$Check, [string]$Name = 'Game', [securestring]$Password, [string]$Games = $env:GAMES_FOLDER,
     [string[]]$Only = @($env:GAMES_ONLY -split ';' | Where-Object { $_ }), [string]$Frames = $env:FRAME_GENERATION, [string]$From = 'https://forge.invalid/pc')
 $ErrorActionPreference = 'Stop'
@@ -14,6 +14,20 @@ $setup = 'https://git.unom.io/unom/punktfunk/releases/download/v0.49.0/punktfunk
 $setupHash = 'c98f91b60a5479f98455f3c1d93fe748749ad754116ad3ec89083720614e5b62'
 $unlocker = 'https://github.com/dashdogy/MFG-Unlocker/releases/download/v1.8.1/MFGUnlocker-v1.8.1.zip'
 $unlockerHash = '9e2173a119684b0352f3390cd762905239ffcc23ad52b1011949700c5d1e8fa7'
+# The Streamline that Longshot 4.3 is made for: its runtimes.rs takes the same files, with these hashes and under these names.
+$streamline = 'https://github.com/NVIDIA-RTX/Streamline/releases/download/v2.14.16/streamline-sdk-v2.14.16.zip'
+$streamlineFiles = @{
+    'sl.interposer.dll' = 'b1d7395aebd7b9722841d64dcf7433680020b6a8e421f851c16d5ba0c2182edf'
+    'sl.common.dll' = '38eea3b4209afc455636ea372b5933d65fcc13becec6c84d101dcfc4d8648f75'
+    'sl.dlss_g.dll' = '3ed9538df724993bea8a050195a6a78b9c8c8a566d5b05ade477aab3c390e90f'
+    'sl.reflex.dll' = '443577e869352436ff7ec8f4d9c90418d3e95368436ce219261e0f4f07a38122'
+    'sl.pcl.dll' = '5698c38e722318681f215c9fe68e45b9bedd51378acc699d8eee26e961e57770'
+    'nvngx_dlssg.dll' = '8d59d49b36410dd6b62fef2503a5871d347415bd85d943fa0848563a95dd50c7'
+    'NvLowLatencyVk.dll' = '2a77dc3e1c724b7eea5755be0ae7423752e79a2459fae72181a9f00e3507e5d6'
+    'LICENSE-NVIDIA-STREAMLINE.txt' = '7b6f23e7d6f3ad6292f9308d2b42cdc3d82ae4e9b2abb55f230279d83bedd43d'
+    'LICENSE-NVIDIA-DLSS-FG.txt' = '3027f23ca5a46dd9cb8183fbd522983a86f64d7daac5982912bf9f214671f294'
+    'LICENSE-NVIDIA-REFLEX.txt' = 'ebf83c07fb3b2939908c3795d887afde3161c89a28ba391724efc784ce1bdabe'
+}
 $winlogon = 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon'
 $policies = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System'
 $script:wrong = @()
@@ -36,6 +50,50 @@ function Number($text, $key, $name, $value) {
         if (-not (Test-Path $key)) { New-Item -Path $key -Force | Out-Null }
         Set-ItemProperty -Path $key -Name $name -Type DWord -Value $value
     }
+}
+
+# A setting of Nvidia's driver for all programs, as its control panel has it; nothing while the driver's own default holds.
+function Get-DriverSetting($id) { Use-Driver; [LumaNvidia]::Global($id, $null) }
+function Set-DriverSetting($id, $value) { Use-Driver; [LumaNvidia]::Global($id, $value) | Out-Null }
+function Use-Driver {
+    if ('LumaNvidia' -as [type]) { return }
+    Add-Type -TypeDefinition @'
+using System; using System.Runtime.InteropServices;
+public static class LumaNvidia {
+    [DllImport("nvapi64.dll", CallingConvention = CallingConvention.Cdecl)] static extern IntPtr nvapi_QueryInterface(uint id);
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)] delegate int Plain();
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)] delegate int Open(out IntPtr session);
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)] delegate int With(IntPtr session);
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)] delegate int Find(IntPtr session, out IntPtr profile);
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)] delegate int Get(IntPtr session, IntPtr profile, uint id, byte[] setting);
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)] delegate int Set(IntPtr session, IntPtr profile, byte[] setting);
+    static T Function<T>(uint id) { return (T)(object)Marshal.GetDelegateForFunctionPointer(nvapi_QueryInterface(id), typeof(T)); }
+    static void Must(int answer) { if (answer != 0) throw new Exception("Nvidia's driver answered " + answer); }
+    // NVDRS_SETTING, version 1: the setting's number is at 4100, its value at 8220.
+    static byte[] New() { var setting = new byte[12320]; BitConverter.GetBytes(1 << 16 | setting.Length).CopyTo(setting, 0); return setting; }
+    public static uint? Global(uint id, uint? value) {
+        IntPtr session, profile;
+        Must(Function<Plain>(0x0150e828)());
+        Must(Function<Open>(0x0694d52e)(out session));
+        try {
+            Must(Function<With>(0x375dbd6b)(session));
+            Must(Function<Find>(0x617bff9f)(session, out profile));
+            var setting = New();
+            if (value != null) {
+                BitConverter.GetBytes(id).CopyTo(setting, 4100);
+                BitConverter.GetBytes(value.Value).CopyTo(setting, 8220);
+                Must(Function<Set>(0x577dd202)(session, profile, setting));
+                Must(Function<With>(0xfcbc7e14)(session));
+                setting = New();
+            }
+            int answer = Function<Get>(0x73bf8338)(session, profile, id, setting);
+            if (answer == -160) return null;   // not set
+            Must(answer);
+            return BitConverter.ToUInt32(setting, 8220);
+        } finally { Function<With>(0xdad9cff8)(session); }
+    }
+}
+'@
 }
 
 # Windows keeps the password for its automatic sign-in as an LSA secret, readable by the system only; the registry value of the same
@@ -478,6 +536,12 @@ if ($exe) {
         Start-ScheduledTask 'LumaGame lock on wake'
     }
 
+    # What a game's graphics programs become on the card, Nvidia's driver keeps. By itself it had less room than Longshot's 1.3 GB and one more
+    # game's: Zelda then made all of its own again, 5 minutes at every start that followed another game.
+    if ((Get-CimInstance Win32_VideoController).Name -match 'NVIDIA') {
+        Part "Nvidia's driver keeps up to 16 GB of the graphics games make ready" { (Get-DriverSetting 0x00ac8497) -ge 16384 } { Set-DriverSetting 0x00ac8497 16384 }
+    }
+
     $library = "$resting\frames\MFGUnlocker.dll"
     $card = (Get-CimInstance Win32_VideoController).Name -match 'RTX [23]0\d\d' | Select-Object -First 1
     if ($Frames -eq 'off') {
@@ -492,6 +556,29 @@ if ($exe) {
             New-Item -ItemType Directory -Force (Split-Path $library) | Out-Null
             Copy-Item $new.FullName $library
             Remove-Item $zip, "$env:TEMP\frames" -Recurse
+        }
+        $itsFolder = "$(Split-Path $library)\streamline"
+        if ($folders | Where-Object { Get-ChildItem $_ -Recurse -Depth 8 -Filter longshot-game.exe -ErrorAction SilentlyContinue | Select-Object -First 1 }) {
+            Part "Longshot has Nvidia's files for it" {
+                -not ($streamlineFiles.Keys | Where-Object { (Get-FileHash "$itsFolder\$_" -ErrorAction SilentlyContinue).Hash -ne $streamlineFiles[$_] })
+            } {
+                $zip = "$env:TEMP\streamline.zip"
+                Invoke-WebRequest $streamline -OutFile $zip -UseBasicParsing
+                New-Item -ItemType Directory -Force $itsFolder | Out-Null
+                Add-Type -AssemblyName System.IO.Compression.FileSystem
+                $all = [IO.Compression.ZipFile]::OpenRead($zip)
+                foreach ($file in $streamlineFiles.Keys) {
+                    $there = switch ($file) {
+                        'LICENSE-NVIDIA-STREAMLINE.txt' { 'license.txt' }
+                        'LICENSE-NVIDIA-DLSS-FG.txt' { 'bin/x64/nvngx_dlss.license.txt' }
+                        'LICENSE-NVIDIA-REFLEX.txt' { 'bin/x64/reflex.license.txt' }
+                        default { "bin/x64/$file" }
+                    }
+                    [IO.Compression.ZipFileExtensions]::ExtractToFile($all.GetEntry($there), "$itsFolder\$file", $true)
+                }
+                $all.Dispose()
+                Remove-Item $zip
+            }
         }
     }
 }

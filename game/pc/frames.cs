@@ -12,6 +12,8 @@ using System.Text;
 /// The library beside one program.
 class Frames {
     static readonly string library = Path.Combine(Path.GetDirectoryName(Assembly.GetExecutingAssembly().Location), @"frames\MFGUnlocker.dll");
+    /// Nvidia's own part, for a game that knows how to use it and does not bring it.
+    static readonly string streamline = Path.Combine(Path.GetDirectoryName(library), "streamline");
     /// PROGRAM|NAME for each game that has it, and no name for one it does not work with.
     static readonly string note = Log.At("frames.txt");
     /// The names it may have, in its makers' order.
@@ -44,7 +46,32 @@ class Frames {
         if (File.Exists(library)) return;
         foreach (var line in Noted().FindAll(one => one[0].StartsWith(folder, StringComparison.OrdinalIgnoreCase))) {
             var one = new Frames(line[0], line[1]);
-            if (one.Remove()) one.Write(null);
+            if (!one.Remove()) continue;
+            if (Path.GetFileName(line[0]).Equals("longshot-game.exe", StringComparison.OrdinalIgnoreCase))   // without them it is as its makers give it
+                foreach (var file in Directory.GetFiles(Path.GetDirectoryName(line[0]), "sl.*.dll")) File.Delete(file);
+            one.Write(null);
+        }
+    }
+
+    /// Before a start of Longshot, from the folder of its version. Its frame generation goes through Nvidia's files once they lie beside the build of
+    /// the game. They are Nvidia's to give, so Longshot leaves them out, and its updates make a new folder without them. The library goes there
+    /// with them: which name Longshot loads is known.
+    public static void Complete(string folder) {
+        string builds = Path.Combine(folder, "builds");
+        if (!File.Exists(library) || !Directory.Exists(streamline) || !Directory.Exists(builds)) return;
+        foreach (var program in Directory.GetDirectories(builds).Select(at => Path.Combine(at, "longshot-game.exe")).Where(File.Exists)) {
+            try {
+                foreach (var file in Directory.GetFiles(streamline)) {
+                    string its = Path.Combine(Path.GetDirectoryName(program), Path.GetFileName(file));
+                    if (!File.Exists(its) || new FileInfo(its).Length != new FileInfo(file).Length) File.Copy(file, its, true);
+                }
+                if (Of(program) != null) continue;
+                var one = new Frames(program, "winmm.dll");
+                one.Put();
+                one.Write(one.name);
+                Log.Say("frame generation: " + one.At);
+            } catch (IOException e) { Log.Say("frame generation: " + e.Message);   // the game is open
+            } catch (UnauthorizedAccessException e) { Log.Say("frame generation: " + e.Message); }
         }
     }
 
@@ -84,13 +111,14 @@ class Frames {
     }
 
     /// Its own menu would come up at the first start, over the game, and at a key ever after: that is off (F24, which no keyboard has). Some games
-    /// offer the choice only to newer cards, so it tells them of one.
+    /// offer the choice only to newer cards, so it tells them of one. Without the third it makes frames for a game that has frame generation
+    /// switched off.
     void Put() {
         File.Copy(library, At, true);
         string settings = Path.Combine(Path.GetDirectoryName(program), "MFG-Unlocker");
         Directory.CreateDirectory(settings);
         settings = Path.Combine(settings, "RTX40MFG-UI.ini");
-        if (!File.Exists(settings)) File.WriteAllText(settings, "[Overlay]\r\nFirstLaunchMenuShown=1\r\nToggleKey=135\r\n[Compatibility]\r\nGpuNameOverride=1\r\n[Diagnostics]\r\nLogging=0\r\n");
+        if (!File.Exists(settings)) File.WriteAllText(settings, "[Overlay]\r\nFirstLaunchMenuShown=1\r\nToggleKey=135\r\n[Compatibility]\r\nGpuNameOverride=1\r\n[SceneFeed]\r\nEnabled=0\r\n[Diagnostics]\r\nLogging=0\r\n");
     }
 
     void Write(string name) {
@@ -99,8 +127,7 @@ class Frames {
         File.WriteAllLines(note, lines);
     }
 
-    /// Whether Nvidia's frame generation is among a game's files, by way of Streamline: through NGX alone, as in Longshot 4.3, the library cannot
-    /// have it start.
+    /// Whether Nvidia's frame generation is among a game's files, by way of Streamline: through NGX alone the library cannot have it start.
     public static bool Brings(string folder, int deep) {
         try {
             if (File.Exists(Path.Combine(folder, "sl.dlss_g.dll"))) return true;

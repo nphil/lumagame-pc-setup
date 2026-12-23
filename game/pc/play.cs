@@ -46,6 +46,8 @@ class Play : Form {
     /// What the TV shows, in the words of `Rest`, and of which window.
     int shows;
     IntPtr of;
+    /// Windows' own word that was in front last.
+    IntPtr word;
 
     public Play(bool left) {
         FormBorderStyle = FormBorderStyle.None;
@@ -172,8 +174,9 @@ class Play : Form {
             looked = now;
             var front = Native.GetForegroundWindow();
             if (Native.IsWord(front)) {
-                Log.Say("Windows says: " + Native.TitleOf(front));
-                Native.Press(27);
+                if (front != word) Log.Say("Windows says: " + Native.TitleOf(front));
+                word = front;
+                Native.Press(13);
             }
             var its = Native.Screens().Find(s => s.Tv).At;
             placed = game.Show(its, !placed);
@@ -308,6 +311,7 @@ class Game {
         before = Native.Windows();
         answered = IntPtr.Zero;
         Frames.TakeBack(Folder);
+        Frames.Complete(Folder);
         Open();
     }
 

@@ -172,8 +172,8 @@ static class Native {
         return kind.ToString();
     }
 
-    /// Whether this is Windows' own word over everything, such as that it refused something to a program. Escape sends it away, and the program
-    /// waits for that.
+    /// Whether this is Windows' own word over everything, such as that it refused something to a program. The Enter key presses its "Close", and
+    /// the program waits for that. Escape does nothing to it on Windows 11 25H2.
     public static bool IsWord(IntPtr window) { return KindOf(window) == "Shell_SystemDialog"; }
 
     public static Rectangle At(IntPtr window) {

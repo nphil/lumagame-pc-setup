@@ -136,26 +136,27 @@ function startOf(dir: string, said: Note): Start | undefined {
   return program ? { program, args: (said.arguments ?? []).map(String) } : undefined;
 }
 
-function gameIn(root: string, dir: string, shelf: string, own: boolean): Found | undefined {
+/** The game in a folder, and behind it the other ways to play it. */
+function gamesIn(root: string, dir: string, shelf: string, own: boolean, streamline?: string): Found[] {
   const note: Note = json(path.join(dir, "game.json"));
-  const special = note.program ? undefined : known(dir);
+  const special = note.program ? undefined : known(dir, streamline);
   const said: Note = { ...special?.facts, ...note };
   const start = special === undefined ? startOf(dir, said) : special?.start;
-  if (!start) return;
+  if (!start) return [];
   const where = relative(root, dir);
   const title = said.title || special?.title || titleOf(path.basename(dir));
   const platform = said.console || special?.console || shelf;
   const icon = iconOf(dir, start.program);
   // An id SteamGridDB has no game under keeps its plugin from searching by name.
   const sgdb = own ? "0" : special?.sgdb;
-  return {
+  const found: Found = {
     game: {
       id: `${squash(title).slice(0, 40)}-${createHash("sha256").update(where).digest("hex").slice(0, 8)}`,
       title,
       platform,
       // The TV takes the icon from `header`, which it uses for nothing else (`convert` in game/engines/punktfunk/src/library.rs).
       art: { ...special?.art, ...pictures(dir), ...(icon && { header: icon }) },
-      start: [...(start.env ?? []), start.program, ...start.args],
+      start: words(start),
       ...(sgdb && { ids: { sgdb } }),
       ...(said.description && { description: said.description }),
       ...(said.developer && { developer: said.developer }),
@@ -166,7 +167,11 @@ function gameIn(root: string, dir: string, shelf: string, own: boolean): Found |
     },
     ...(!own && !said.description && { lookUp: { name: title, since: CONSOLES.find(([shown]) => shown === platform)?.[1] ?? 0 } }),
   };
+  const ways = (special?.ways ?? []).map((way) => ({ ...found, game: { ...found.game, id: `${found.game.id}-${way.id}`, title: way.title, start: words(way.start) } }));
+  return [found, ...ways];
 }
+
+const words = (start: Start): string[] => [...(start.env ?? []), start.program, ...start.args];
 
 /** Where a folder is in the games folder, spelled one way. */
 const relative = (root: string, dir: string): string => path.relative(root, dir).split(path.sep).join("/").toLowerCase();
@@ -177,13 +182,13 @@ export const opened = (root: string, only: readonly string[]): string[] =>
 
 /** Every game in the [`opened`] folders, and the folders no program was found in. A folder with a console's name holds that console's games;
  *  any other is a PC game, or holds several when only the folders inside it have programs. */
-export function games(root: string, only: readonly string[] = []): { games: Found[]; without: string[] } {
+export function games(root: string, only: readonly string[] = [], streamline?: string): { games: Found[]; without: string[] } {
   const found: Found[] = [];
   const without: string[] = [];
   const add = (dir: string, shelf: string, own = false) => {
     if (list(dir).some((e) => STORE_MARKS.test(e.name))) return;
-    const one = gameIn(root, dir, shelf, own);
-    if (one) found.push(one);
+    const its = gamesIn(root, dir, shelf, own, streamline);
+    if (its.length > 0) found.push(...its);
     else without.push(dir);
   };
   const dirs = opened(root, only).flatMap((dir) => (dir === root ? folders(root).map((name) => path.join(root, name)) : [dir]));

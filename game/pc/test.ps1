@@ -344,6 +344,8 @@ Write-Host "after $([int]((Get-Date) - $gone).TotalSeconds) s"
 Dark 'with a black screen'
 Must 'not locked, now or when it wakes' ([Screen]::Flags($game) -eq 1 -and (Until 30 { -not (LocksOnWake) }))
 Must 'and Play finds it ready' (Until 60 { (Seen).seat.state -eq 'ready' })
+# An earlier leaving may have brought it back. This one's turn comes two minutes after it all the same, and not amid what follows.
+while (((Get-Date) - $gone).TotalSeconds -lt 130) { Start-Sleep 1 }
 
 Write-Host '== a game the TV left open, and somebody at the PC meanwhile'
 function Ask($what) { & curl.exe -sSk -X POST -H "Authorization: Bearer $token" -H 'Content-Type: application/json' --data-binary "@$env:TEMP\start.json" "$at/game/$what" }
@@ -440,9 +442,27 @@ Ask end
 Must 'which ends' (Until 40 { (Open rehearsal).Count -eq 0 -and (Open play).Count -eq 0 -and (State) -in '', 'exited' })
 Must 'with frame generation beside it for the next time, if it is played alone' ((Test-Path "$rehearsal\version.dll") -eq ($kind -eq 'single'))
 if ($kind -eq 'single') { Must 'and without a menu of its own' ((Get-Content "$rehearsal\MFG-Unlocker\RTX40MFG-UI.ini") -contains 'ToggleKey=135') }
+# Longshot leaves Nvidia's files out: it gets them before its start. A file of that name stands in for them.
+New-Item -ItemType Directory "$frames\streamline" | Out-Null
+Set-Content "$frames\streamline\sl.interposer.dll" "Nvidia's"
+$build = "$version\builds\default"
+function Has-Frames { (Test-Path "$build\winmm.dll") -and (Test-Path "$build\sl.interposer.dll") }
+To-Start $zelda.id
+Ask launch
+Must 'Longshot runs with frame generation beside it' (Until 40 { (Open longshot-game).Count -eq 1 -and (Has-Frames) })
+Ask end
+Must 'and ends' (Until 40 { (Open longshot-game).Count -eq 0 -and (Open play).Count -eq 0 })
+Must 'it is on the list once for each way to play it' (Until 120 {
+    @(& curl.exe -sSk -H "Authorization: Bearer $token" $at/library | ConvertFrom-Json | ForEach-Object { $_ } | Where-Object id -like 'own-games:*').Count -eq 3
+})
 Remove-Item C:\Users\Public\ask.txt, C:\Users\Public\steam.txt
 Remove-Item $frames -Recurse
 Stop-Process -Name steam -Force
+Ask launch
+Must 'Longshot is as its makers give it once the owner took that back' (Until 40 { (Open longshot-game).Count -eq 1 -and -not (Test-Path "$build\winmm.dll") -and -not (Test-Path "$build\sl.interposer.dll") })
+Ask end
+Must 'and ends once more' (Until 40 { (Open longshot-game).Count -eq 0 -and (Open play).Count -eq 0 })
+To-Start 'steam:400'
 Ask launch
 Must 'Steam is asked for it once more' (Until 30 { Test-Path C:\Users\Public\steam.txt })
 Must 'and what the owner took back is gone before that' (-not (Get-ChildItem $rehearsal -Filter *.dll))

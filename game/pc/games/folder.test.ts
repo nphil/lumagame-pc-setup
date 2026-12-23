@@ -114,6 +114,21 @@ test("Longshot is listed as the game it is and started the one way its guide all
   expect(alone.start).not.toContain("--profile");
 });
 
+test("with Nvidia's files at hand Longshot is listed once for each way to play it", () => {
+  put("Switch 2/Alone/Longshot.exe");
+  put("Switch 2/Alone/builds/default/longshot-game.exe");
+  const files = path.dirname(put("streamline/sl.interposer.dll"));
+  const [sharp, smooth, traced] = games(root, ["Switch 2/Alone"], files).games.map(({ game }) => game);
+  expect([smooth!.id, traced!.id]).toEqual([`${sharp!.id}-120`, `${sharp!.id}-rt`]);
+  expect([smooth!.title, traced!.title]).toEqual([`${sharp!.title} (120 fps)`, `${sharp!.title} (ray tracing)`]);
+  expect([sharp, smooth, traced].map((way) => way!.start.join().match(/:frame_generation=(\d)/)![1])).toEqual(["0", "2", "2"]);
+  for (const way of [smooth, traced]) {
+    expect(way!.start[0]).toBe(sharp!.start[0]!);
+    expect([way!.start.length <= 32, ...way!.start.map((word) => word.length <= 256)]).not.toContain(false);
+    expect(way!.start.slice(1).every((set) => /^--set=system\/[^,]+(,system\/[^,]+)*$/.test(set))).toBe(true);
+  }
+});
+
 test("the program is the game, not what came with it", () => {
   const game = put("A/Zelda64Recompiled.exe", 500);
   put("A/UnityCrashHandler64.exe", 900);
