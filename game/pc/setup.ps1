@@ -191,6 +191,30 @@ Number "'$Name' is not stopped by the privacy questions of a first sign-in" 'HKL
 # A controller cannot type a password. Steam wants an administrator before the first start of many a game, and starts it without one too. This
 # counts for every account without such rights; one that has them is asked as before.
 Number "'$Name' is refused what takes an administrator, and not asked for a password" $policies 'ConsentPromptBehaviorUser' 0
+Part "'$Name' has a picture, a joystick" {
+    # One chosen by hand stays.
+    $script:shown = "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\AccountPicture\Users\$((Get-LocalUser $Name).SID)"
+    Test-Path (Value $shown 'Image448')
+} {
+    Fetch 'account.png' "$env:TEMP\account.png"
+    $at = "$env:PUBLIC\AccountPictures\$((Get-LocalUser $Name).SID)"
+    New-Item -ItemType Directory -Force $at | Out-Null
+    New-Item -Force $shown | Out-Null
+    Add-Type -AssemblyName System.Drawing
+    $whole = [Drawing.Image]::FromFile("$env:TEMP\account.png")
+    foreach ($size in 32, 40, 48, 64, 96, 192, 208, 240, 424, 448, 1080) {
+        $small = New-Object Drawing.Bitmap $size, $size
+        $on = [Drawing.Graphics]::FromImage($small)
+        $on.InterpolationMode = 'HighQualityBicubic'
+        $on.PixelOffsetMode = 'HighQuality'
+        $on.DrawImage($whole, 0, 0, $size, $size)
+        $on.Dispose()
+        $small.Save("$at\joystick-Image$size.png", [Drawing.Imaging.ImageFormat]::Png)
+        $small.Dispose()
+        Set-ItemProperty $shown "Image$size" "$at\joystick-Image$size.png"
+    }
+    $whole.Dispose()
+}
 
 # --- Punktfunk --------------------------------------------------------------------------------------------------------------------
 

@@ -136,6 +136,9 @@ Write-Host '== setting up'
 & $setup -Password $password @own
 Must 'the account is there and no administrator' ((Get-LocalUser Game).Enabled -and -not (Get-LocalGroupMember -SID 'S-1-5-32-544' | Where-Object Name -like '*\Game'))
 Must 'its password is not in the registry' ($null -eq (Get-ItemProperty $winlogon).DefaultPassword)
+$picture = [Drawing.Image]::FromFile((Get-ItemProperty "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\AccountPicture\Users\$((Get-LocalUser Game).SID)").Image96)
+Must 'it has a picture' ($picture.Width -eq 96)
+$picture.Dispose()
 Must 'Punktfunk runs' ((Get-Service PunktfunkHost).Status -eq 'Running')
 $exe = ((Get-CimInstance Win32_Service -Filter "Name='PunktfunkHost'").PathName -replace '^"([^"]+)".*', '$1')
 $token = (Get-Content "$env:ProgramData\punktfunk\mgmt-token" -Raw).Trim() -replace '^.*=', ''
@@ -206,6 +209,7 @@ $hive = "Registry::HKEY_USERS\$((Get-LocalUser Game).SID)\Software\Microsoft\Win
 Enable-ScheduledTask 'LumaGame lock on wake' | Out-Null
 Start-ScheduledTask 'LumaGame lock on wake'
 Must 'the companion puts an end to that' (Until 30 { (Get-ItemProperty "$hive\Policies\Explorer" -ErrorAction SilentlyContinue).DisableCurrentUserRun -eq 1 })
+if (-not (Test-Path "$hive\Run")) { New-Item "$hive\Run" | Out-Null }
 Set-ItemProperty "$hive\Run" Rehearsal "cmd /c echo x> $noted\own-%USERNAME%.txt"
 Remove-Item "$noted\*"
 logoff $game
