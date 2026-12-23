@@ -187,12 +187,31 @@ Must 'and gives a PIN' ($again -match 'PIN  \d{4} ')
 Write-Host '== the account signs in by itself'
 quser 2>&1 | Out-String | Write-Host
 Set-ItemProperty $winlogon ForceAutoLogon 1 -Type DWord   # Windows signs in once per start; this lets it happen again without one
+# What installers leave behind for every account. Each notes that it was started, and for whom.
+$noted = 'C:\Users\Public\starts'
+New-Item -ItemType Directory $noted | Out-Null
+& icacls.exe $noted /grant '*S-1-5-32-545:(OI)(CI)M' /Q | Out-Null
+Set-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Run' Rehearsal "cmd /c echo x> $noted\everybody-%USERNAME%.txt"
+Set-Content "$env:ProgramData\Microsoft\Windows\Start Menu\Programs\Startup\rehearsal.cmd" "echo x> $noted\folder-%USERNAME%.txt" -Encoding ascii
 $console = [Screen]::WTSGetActiveConsoleSessionId()
 Write-Host "console session $console, this job runs in session $((Get-Process -Id $PID).SessionId)"
 if ((Get-Process -Id $PID).SessionId -eq $console) { tsdiscon $console } else { rwinsta $console }
 Must 'Game signs in without a hand' (Until 120 { Session })
 $game = Session
 Must 'it is on the screen' (Until 30 { [Screen]::WTSGetActiveConsoleSessionId() -eq $game })
+Must 'this first time what starts in every account starts in this one too' (Until 120 { (Test-Path "$noted\everybody-Game.txt") -and (Test-Path "$noted\folder-Game.txt") })
+$hive = "Registry::HKEY_USERS\$((Get-LocalUser Game).SID)\Software\Microsoft\Windows\CurrentVersion"
+Must 'which it is not to any more' (Until 30 { (Get-ItemProperty "$hive\Policies\Explorer" -ErrorAction SilentlyContinue).DisableCurrentUserRun -eq 1 })
+Set-ItemProperty "$hive\Run" Rehearsal "cmd /c echo x> $noted\own-%USERNAME%.txt"
+Remove-Item "$noted\*"
+logoff $game
+Must 'it signs out' (Until 60 { (Session) -ne $game })
+Must 'and in again' (Until 120 { Session })
+$game = Session
+Must 'it is on the screen' (Until 30 { [Screen]::WTSGetActiveConsoleSessionId() -eq $game })
+Must 'with the program that keeps the screens black' (Until 90 { (Get-Process rest -ErrorAction SilentlyContinue).SessionId -eq $game })
+Start-Sleep 45   # Windows takes its time with the others, 10 s and more
+Must "and nothing else starts by itself$((Get-ChildItem $noted).Name | ForEach-Object { ", but $_" })" (-not (Get-ChildItem $noted))
 Set-ItemProperty $winlogon ForceAutoLogon 0 -Type DWord
 Must 'Punktfunk calls it ready' (Until 60 { (Seen).seat.state -eq 'ready' })
 
