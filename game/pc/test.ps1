@@ -193,15 +193,19 @@ New-Item -ItemType Directory $noted | Out-Null
 & icacls.exe $noted /grant '*S-1-5-32-545:(OI)(CI)M' /Q | Out-Null
 Set-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Run' Rehearsal "cmd /c echo x> $noted\everybody-%USERNAME%.txt"
 Set-Content "$env:ProgramData\Microsoft\Windows\Start Menu\Programs\Startup\rehearsal.cmd" "echo x> $noted\folder-%USERNAME%.txt" -Encoding ascii
+Disable-ScheduledTask 'LumaGame lock on wake' | Out-Null   # it stops them, and the first time they are to start
 $console = [Screen]::WTSGetActiveConsoleSessionId()
 Write-Host "console session $console, this job runs in session $((Get-Process -Id $PID).SessionId)"
 if ((Get-Process -Id $PID).SessionId -eq $console) { tsdiscon $console } else { rwinsta $console }
 Must 'Game signs in without a hand' (Until 120 { Session })
 $game = Session
 Must 'it is on the screen' (Until 30 { [Screen]::WTSGetActiveConsoleSessionId() -eq $game })
-Must 'this first time what starts in every account starts in this one too' (Until 120 { (Test-Path "$noted\everybody-Game.txt") -and (Test-Path "$noted\folder-Game.txt") })
+Must "what starts in every account starts in this one too" (Until 120 { Test-Path "$noted\everybody-Game.txt" })
+Must "and what lies in everybody's Startup folder" (Until 60 { Test-Path "$noted\folder-Game.txt" })
 $hive = "Registry::HKEY_USERS\$((Get-LocalUser Game).SID)\Software\Microsoft\Windows\CurrentVersion"
-Must 'which it is not to any more' (Until 30 { (Get-ItemProperty "$hive\Policies\Explorer" -ErrorAction SilentlyContinue).DisableCurrentUserRun -eq 1 })
+Enable-ScheduledTask 'LumaGame lock on wake' | Out-Null
+Start-ScheduledTask 'LumaGame lock on wake'
+Must 'the companion puts an end to that' (Until 30 { (Get-ItemProperty "$hive\Policies\Explorer" -ErrorAction SilentlyContinue).DisableCurrentUserRun -eq 1 })
 Set-ItemProperty "$hive\Run" Rehearsal "cmd /c echo x> $noted\own-%USERNAME%.txt"
 Remove-Item "$noted\*"
 logoff $game
