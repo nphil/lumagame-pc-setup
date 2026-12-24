@@ -669,9 +669,10 @@ Must 'nothing of it stays while the TV is away' (Until 60 { (Open LosslessScalin
 Must 'Punktfunk has started anew here too' (Until 60 { (Seen).seat.state -eq 'stopped' })
 & curl.exe -sSk -X POST -H "Authorization: Bearer $token" "$at/profiles/$id/wake"
 Must 'the account is back' (Until 60 { (Front) -eq $game -and (Seen).seat.state -eq 'ready' })
+# Seen before the next Play, whose program takes the game over and writes a log of its own.
+Must 'and it begins again as the game goes on' (Until 60 { (Open LosslessScaling).Count -eq 1 -and "$(Get-Content C:\Users\Game\AppData\Local\LumaGame\play.txt -Raw)" -match '(?s)the game goes on.*Lossless Scaling has begun' })
 Ask launch
 Start-Sleep 14
-Must 'and it begins again as the game goes on' (Until 60 { (Open LosslessScaling).Count -eq 1 -and @((Get-Content C:\Users\Game\AppData\Local\LumaGame\play.txt) -match 'Lossless Scaling has begun').Count -ge 2 })
 Ask end
 Must 'and is gone with the game' (Until 40 { (Open rehearsal).Count -eq 0 -and (Open play).Count -eq 0 -and (Open LosslessScaling).Count -eq 0 })
 Set-Content $tv $usual
