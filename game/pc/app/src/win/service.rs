@@ -95,14 +95,6 @@ fn help(mut stop: watch::Receiver<bool>) -> Result<(), String> {
     store::log_to(folder.join("log.txt"));
     let fail = |e: std::io::Error| format!("The helper cannot listen: {e}.");
     let service = super::sys::sid_of(ACCOUNT).map_err(fail)?;
-    // For the measurement only: the update's swap, started by this service as a press on Update would.
-    let measure = folder.join("update").join("measure");
-    if std::fs::remove_file(&measure).is_ok() {
-        use crate::helper::System;
-        if let Err(why) = WinSystem.replace(&folder.join("update").join("now.exe")) {
-            log(&why);
-        }
-    }
     // Who may ask for the first code: administrators, and the account that set the app up.
     let mut owners = vec!["S-1-5-32-544".to_string()];
     owners.extend(std::fs::read_to_string(folder.join("owner.txt")).ok().map(|s| s.trim().to_string()).filter(|s| s.starts_with("S-1-") && s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')));

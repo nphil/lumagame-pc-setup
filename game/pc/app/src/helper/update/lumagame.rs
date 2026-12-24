@@ -1,6 +1,6 @@
-//! This program. It cannot replace itself while it runs: setup.ps1's `swap.ps1` puts the new one, `update\next.exe`,
-//! in its place, and a copy of the one in use, `update\now.exe`, back when the new one does not come up and stay up.
-//! What the script leaves there, `done` or `back`, is how the run ended; `back` may say why.
+//! This program. It cannot replace itself while it runs: a copy of the one in use, `update\now.exe`, runs the
+//! new one's `setup` and puts the one in use back when the new one does not come up and stay up (`lumapc put`,
+//! win/setup.rs). What it leaves beside itself, `done` or `back`, is how the run ended; `back` may say why.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -11,7 +11,7 @@ use crate::types::Millis;
 
 /// What the forge's `pc-app.yml` publishes; the program lies beside it.
 pub const LIST: &str = "https://forge.invalid/x/luma-downloads/raw/branch/main/pc-app/lumapc.json";
-/// Longer than the replacing, the minute the new one has to stay and putting the old one back take.
+/// Longer than the replacing, the minute the new one has to stay and both tries of `setup` take.
 const GIVEN_UP: Millis = 8 * 60_000;
 
 pub struct LumaGame;

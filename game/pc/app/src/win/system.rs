@@ -12,7 +12,7 @@ use windows_sys::Win32::Foundation::INVALID_HANDLE_VALUE;
 use windows_sys::Win32::Storage::FileSystem::{GetDiskFreeSpaceExW, GetFileVersionInfoSizeW, GetFileVersionInfoW, VS_FIXEDFILEINFO, VerQueryValueW};
 use windows_sys::Win32::System::Diagnostics::ToolHelp::{CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW, TH32CS_SNAPPROCESS};
 use windows_sys::Win32::System::Power::{ES_CONTINUOUS, ES_SYSTEM_REQUIRED, SetThreadExecutionState};
-use windows_sys::Win32::System::Threading::{CREATE_NEW_PROCESS_GROUP, CREATE_NO_WINDOW};
+use windows_sys::Win32::System::Threading::{CREATE_NEW_PROCESS_GROUP, CREATE_NO_WINDOW, DETACHED_PROCESS};
 
 use super::player::SignedIn;
 use super::{nvapi, sys};
@@ -167,14 +167,11 @@ impl System for WinSystem {
     }
 
     fn replace(&self, now: &Path) -> Result<(), String> {
-        let cannot = |e: io::Error| format!("The new version could not be started: {e}.");
-        let folder = now.parent().ok_or("This program has no folder.")?;
-        // setup.ps1 wrote it beside the program, where only administrators write.
-        let script = self.program().map_err(cannot)?.with_file_name("swap.ps1");
-        let shell = windows_folder("SystemRoot", r"C:\Windows").join(r"System32\WindowsPowerShell\v1.0\powershell.exe");
-        let mut swap = Command::new(shell);
-        swap.args(["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "RemoteSigned", "-File"]).arg(script).arg("-Update").arg(folder);
-        swap.current_dir(folder).creation_flags(CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP);
-        swap.spawn().map(drop).map_err(cannot)
+        let mut put = Command::new(now);
+        put.arg("put").creation_flags(DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP);
+        if let Some(folder) = now.parent() {
+            put.current_dir(folder);
+        }
+        put.spawn().map(drop).map_err(|e| format!("The new version could not be started: {e}."))
     }
 }

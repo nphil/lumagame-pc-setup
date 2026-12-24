@@ -3,10 +3,8 @@
 $setup = "$PSScriptRoot\..\setup.ps1"
 $ast = [Management.Automation.Language.Parser]::ParseFile($setup, [ref]$null, [ref]$null)
 foreach ($function in $ast.FindAll({ param($node) $node -is [Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -in 'Say', 'Part' }, $false)) { Invoke-Expression $function.Extent.Text }
-# What puts the app in and takes it away: the paths and functions.
-$RemoveApp = $false
-Invoke-Expression ([regex]::Match((Get-Content $setup -Raw), '(?s)# --- LumaGame on the PC: what puts.*?(?=# A setting of Nvidia)').Value)
-$section = [regex]::Match((Get-Content $setup -Raw), '(?s)# --- LumaGame on the PC ---.*?(?=# --- What is left)').Value
+$section = [regex]::Match((Get-Content $setup -Raw), '(?s)# --- LumaGame on the PC.*?(?=# --- What is left)').Value
+$menu = "$env:ProgramData\Microsoft\Windows\Start Menu\Programs\LumaGame.lnk"
 
 function SetUpByScript([string]$exe) {
     $downloads = "$env:TEMP\lumapc-from"

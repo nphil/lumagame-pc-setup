@@ -148,8 +148,7 @@ pub trait System: Send + Sync + 'static {
     fn version(&self) -> String {
         crate::VERSION.into()
     }
-    /// Starts setup.ps1's `swap.ps1`, which outlives this service: it puts `next.exe` beside `now` in the program's place
-    /// and `now` back when the new one does not stay.
+    /// Starts `<now> put`, which outlives this service and replaces the program.
     fn replace(&self, now: &Path) -> Result<(), String>;
     fn now(&self) -> Millis {
         store::now_ms()

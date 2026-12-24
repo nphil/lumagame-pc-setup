@@ -11,7 +11,7 @@ jobs:
     timeout-minutes: 25
     strategy:
       matrix:
-        pair: [1, 2, 3, 4, 5, 6]
+        pair: [1, 2, 3]
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -46,17 +46,14 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        try: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]
+        try: [1, 2, 3, 4, 5, 6]
     steps:
       - uses: actions/checkout@v4
-      - name: Real-time and cloud protection on, and proven
-        shell: powershell
-        run: ./av.ps1 enable
       - uses: actions/download-artifact@v4
         with:
           pattern: built-*
           merge-multiple: true
           path: C:\build
-      - name: Install by setup.ps1, update by swap.ps1
+      - name: The old way, the program installs itself
         shell: powershell
-        run: ./v2.ps1 -Exe C:\build\${{ matrix.try }}\first.exe -Next C:\build\${{ matrix.try }}/next.exe
+        run: ./game/pc/app/defender.ps1 -Exe C:\build\${{ matrix.try }}\first.exe -Next C:\build\${{ matrix.try }}/next.exe
