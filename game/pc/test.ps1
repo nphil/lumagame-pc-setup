@@ -709,11 +709,12 @@ Must 'Punktfunk has started anew here too' (Until 60 { (Seen).seat.state -eq 'st
 & curl.exe -sSk -X POST -H "Authorization: Bearer $token" "$at/profiles/$id/wake"
 Must 'the account is back' (Until 60 { (Front) -eq $game -and (Seen).seat.state -eq 'ready' })
 # Seen before the next Play, whose program takes the game over and writes a log of its own.
-Must 'and it begins again as the game goes on' (Until 60 { (Open LosslessScaling).Count -eq 1 -and "$(Get-Content C:\Users\Game\AppData\Local\LumaGame\play.txt -Raw)" -match '(?s)the game goes on.*Lossless Scaling has begun' })
+Must 'and it begins again as the game goes on' (Until 60 { Listen-There; (Open LosslessScaling).Count -eq 1 -and "$(Get-Content C:\Users\Game\AppData\Local\LumaGame\play.txt -Raw)" -match '(?s)stands still.*stands still.*the game goes on.*Lossless Scaling has begun' })
 Ask launch
 Start-Sleep 14
 Ask end
 Must 'and is gone with the game' (Until 40 { (Open rehearsal).Count -eq 0 -and (Open play).Count -eq 0 -and (Open LosslessScaling).Count -eq 0 })
+[IO.File]::WriteAllText($endpoint, $own)
 Set-Content $tv $usual
 
 Write-Host '== what had the other account stand back ends while the TV plays'
