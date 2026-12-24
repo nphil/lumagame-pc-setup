@@ -362,7 +362,8 @@ Sign-Anew
 Must 'and no desktop comes with a sign-in' (-not (Desktop))
 Must 'no event of Windows has a sound in it, after a sign-out as before' (Until 30 { (Sounding) -eq 0 })
 $measured = @(Uses 'the light Windows')
-Must "and nothing else starts by itself$((Get-ChildItem $noted).Name | ForEach-Object { ", but $_" })" (-not (Get-ChildItem $noted))
+$starts = @(Get-ChildItem $noted -Filter *-Game.txt)   # the second account's desktop gets to that folder a minute after its own sign-in
+Must "and nothing else starts by itself$($starts.Name | ForEach-Object { ", but $_" })" (-not $starts)
 # The controller's Y: Windows' shortcut for the keyboard on the screen is the desktop's.
 $keyboard = "[Reflection.Assembly]::LoadFile('C:\ProgramData\LumaGame\play.exe').GetType('Pad').GetMethod('Keyboard').Invoke(`$null, `$null)"
 As-Game-PowerShell $keyboard
