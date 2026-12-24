@@ -29,7 +29,8 @@ class Play : Form {
     /// Punktfunk takes what ends sooner for a launcher that handed over, and waits for a game that is not coming.
     static readonly TimeSpan Counts = TimeSpan.FromSeconds(7);
     /// The TV's screen arrives first and becomes the main one a second later. The picture for the TV begins another second after that, and does not
-    /// when a game changes the screen's mode meanwhile, as one does that has the screen to itself: that one waits longer.
+    /// when a game changes the screen's mode meanwhile, as one does that has the screen to itself: that one waits longer. One that was there before
+    /// and is a window like any other changes nothing of the screen, and comes as soon as that is the main one.
     static readonly TimeSpan Arriving = TimeSpan.FromSeconds(2), Streams = TimeSpan.FromSeconds(4), NotComing = TimeSpan.FromSeconds(10);
     /// A game is halted this long after the last change of screens, when it has turned to the one it is on now, and this long after the TV left at most.
     static readonly TimeSpan Turns = TimeSpan.FromSeconds(1), AtMost = TimeSpan.FromSeconds(6);
@@ -119,10 +120,15 @@ class Play : Form {
         changed = Native.Awake();
         placed = false;
         bool now = Rest.TvIsThere();
-        if (now == screen) return;
-        screen = now;
-        streamed = false;
-        if (now != tv) TvIs(now, now ? "the TV is there" : "the TV is gone");
+        if (now != screen) {
+            screen = now;
+            streamed = false;
+            if (now != tv) {
+                TvIs(now, now ? "the TV is there" : "the TV is gone");
+                return;
+            }
+        }
+        Look();   // it may be the main one now
     }
 
     /// Whether anybody looks at the stream, once a second while the TV's screen is there.
@@ -130,8 +136,8 @@ class Play : Form {
         if (!screen) return;
         streamed |= streams;
         if (streams == tv || !streamed) return;
-        if (!streams) game.Leave();
         TvIs(streams, streams ? "the TV looks again" : "the TV leaves");
+        if (!streams) game.Leave();   // silent by now, and without what makes it smooth
     }
 
     void TvIs(bool now, string how) {
@@ -203,7 +209,7 @@ class Play : Form {
         if (away) {
             if (now - since > Taken) game.Close();
         } else if (tv) {
-            if (opens || now - since < Arriving) return;
+            if (opens || now - since < Arriving && !(game.IsAWindow && Native.Screens().Find(s => s.Tv).At.Location.IsEmpty)) return;
             game.IsHeardAlone();   // every second: what starts beside the game is heard until it is looked at
             if (placed && game.Settled && now - changed > Again && now - looked < Again && game.IsInFront) return;
             looked = now;
@@ -510,6 +516,8 @@ class Game {
 
     /// Windows keeps such a window above all others.
     public bool HasScreen { get { return Native.IsOnTop(Window); } }
+
+    public bool IsAWindow { get { return Window != IntPtr.Zero && !HasScreen && !Native.IsIconic(Window); } }
 
     public bool IsInFront { get { return Native.GetForegroundWindow() == Window && !Native.IsIconic(Window); } }
 

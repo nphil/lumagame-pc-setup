@@ -596,7 +596,8 @@ $own = Get-Content $endpoint -Raw
 Streams 'true'
 Page 47995 200 C:\Users\Public\stream.json
 Must 'the stand-in for the stream answers' (Until 20 { (& curl.exe -sk --max-time 2 https://127.0.0.1:47995/x) -match 'true' })
-[IO.File]::WriteAllText($endpoint, 'PUNKTFUNK_MGMT_URL=https://127.0.0.1:47995')
+function Listen-There { [IO.File]::WriteAllText($endpoint, 'PUNKTFUNK_MGMT_URL=https://127.0.0.1:47995') }
+Listen-There
 Start-Sleep 5
 Must 'the game goes on while the TV looks' (-not (Still rehearsal) -and -not (Noted 'the TV leaves'))
 Streams 'false'
@@ -610,7 +611,8 @@ if ($kind -eq 'single') { Must 'it stands still once the account is off the scre
 else { Must 'it goes on without a sound, as one that is played with others' (Until 40 { Noted 'goes on without a sound' }) }
 Must 'Punktfunk has started anew here too' (Until 60 { (Seen).seat.state -eq 'stopped' })
 & curl.exe -sSk -X POST -H "Authorization: Bearer $token" "$at/profiles/$id/wake"
-Must 'and moves when the account is back' (Until 60 { (Front) -eq $game -and -not (Still rehearsal) })
+# Punktfunk writes its own address there whenever it starts.
+Must 'and moves when the account is back' (Until 60 { Listen-There; (Front) -eq $game -and -not (Still rehearsal) })
 Must 'with Punktfunk ready' (Until 60 { (Seen).seat.state -eq 'ready' })
 Rest-Anew
 Must 'the PC runs as before without the TV' (Until 30 { (powercfg /getactivescheme) -match $balanced })
