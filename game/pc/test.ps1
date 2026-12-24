@@ -238,6 +238,12 @@ Write-Host $again
 Must 'a second run changes nothing' ($again -notmatch '(?m)^\s+done ')
 Must 'and gives a PIN' ($again -match 'PIN  \d{4} ')
 
+# Windows is busy for minutes with what the setup put in, and a sign-in or a start meanwhile says nothing about a PC at home.
+for ($waited = 0; $waited -lt 420; $waited += 10) {
+    if ((Get-Counter '\Processor(_Total)\% Processor Time' -SampleInterval 10).CounterSamples[0].CookedValue -lt 12) { break }
+}
+Write-Host "after $waited s the machine has nothing left to do"
+
 Write-Host '== the account signs in by itself'
 quser 2>&1 | Out-String | Write-Host
 Set-ItemProperty $winlogon ForceAutoLogon 1 -Type DWord   # Windows signs in once per start; this lets it happen again without one
@@ -254,8 +260,7 @@ if ((Get-Process -Id $PID).SessionId -eq $console) { tsdiscon $console } else { 
 Must 'Game signs in without a hand' (Until 120 { Session })
 $game = Session
 Must 'it is on the screen' (Until 30 { [Screen]::WTSGetActiveConsoleSessionId() -eq $game })
-# Windows holds these back until the machine has nothing to do, and what the setup put in keeps it busy for a while.
-Must "what starts in every account starts in this one too" (Until 420 { Test-Path "$noted\everybody-Game.txt" })
+Must "what starts in every account starts in this one too" (Until 180 { Test-Path "$noted\everybody-Game.txt" })
 Must "and what lies in everybody's Startup folder" (Until 60 { Test-Path "$noted\folder-Game.txt" })
 $hive = "Registry::HKEY_USERS\$((Get-LocalUser Game).SID)\Software\Microsoft\Windows\CurrentVersion"
 Enable-ScheduledTask 'LumaGame lock on wake' | Out-Null
