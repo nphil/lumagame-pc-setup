@@ -1,7 +1,9 @@
 <script lang="ts">
   import { onMount } from 'svelte';
+  import { short } from './lib/format.ts';
   import { store } from './lib/store.svelte.ts';
   import { openPanel } from './lib/ui.svelte.ts';
+  import { running } from './lib/updates.ts';
   import Button from './ui/Button.svelte';
   import Icon from './ui/Icon.svelte';
   import Panel from './views/Panel.svelte';
@@ -14,6 +16,15 @@
     return store.stop;
   });
 
+  // Spoken when a step begins and when a version arrives, not at every percent.
+  const heard = $derived.by(() => {
+    const busy = running(store.data.parts);
+    if (busy) return `${short(busy)}: ${busy.progress!.step}`;
+    const [id, words] = Object.entries(store.said)[0] ?? [];
+    const part = store.data.parts?.find((p) => p.id === id);
+    return part ? `${short(part)}: ${words}` : '';
+  });
+
   // Checks and screenshots wait for this: everything the first screen needs has arrived.
   $effect(() => {
     if (store.link === 'stranger' || store.link === 'offline' || (store.data.now && store.data.devices)) document.body.dataset.ready = '1';
@@ -24,6 +35,7 @@
   <Stranger />
 {:else}
   <div class="app">
+    <p class="sr" role="status">{heard}</p>
     <div class="page">
       <header>
         <span class="mark"><Icon name="gamepad" /><span class="sr">LumaGame PC</span></span>

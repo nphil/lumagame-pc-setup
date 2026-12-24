@@ -7,7 +7,7 @@ use bytes::Bytes;
 use hyper::{Method, Request};
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
-use serde_json::{Value, json};
+use serde_json::json;
 use tokio::sync::mpsc;
 
 use crate::app::{App, Fail, NewIdea, json as to_json};
@@ -218,18 +218,18 @@ struct Allow {
     may: Option<Vec<Scope>>,
 }
 
+/// The version of a part the page showed when its update was asked for.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Shown {
+    version: String,
+}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Agent {
     name: String,
     may: Option<Vec<Scope>>,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct PatchGame {
-    way: Option<String>,
-    settings: Option<Value>,
 }
 
 fn api(app: &App, request: &Request<Vec<u8>>, path: &[&str], caller: Option<Caller>, from: IpAddr) -> Result<Reply, Fail> {
@@ -282,6 +282,16 @@ fn api(app: &App, request: &Request<Vec<u8>>, path: &[&str], caller: Option<Call
             caller.need(Scope::Read)?;
             ok(to_json(&app.check_again()?))
         }
+        ["parts", id, "update"] if post => {
+            caller.need(Scope::Change)?;
+            app.update(&caller.by, id, Some(&read::<Shown>(request)?.version))?;
+            ok(to_json(&app.parts()))
+        }
+        ["parts", id, "undo"] if post => {
+            caller.need(Scope::Change)?;
+            app.update(&caller.by, id, None)?;
+            ok(to_json(&app.parts()))
+        }
         ["parts", id, action] if post => {
             caller.need(Scope::Change)?;
             app.part_action(&caller.by, id, action)?;
@@ -289,17 +299,6 @@ fn api(app: &App, request: &Request<Vec<u8>>, path: &[&str], caller: Option<Call
         }
         ["games"] if get => {
             caller.need(Scope::Read)?;
-            ok(to_json(&app.games()?))
-        }
-        ["games", id] if *method == Method::PATCH => {
-            caller.need(Scope::Change)?;
-            let id = decode(id).ok_or_else(|| Fail(404, "There is no such game.".into()))?;
-            let patch: PatchGame = read(request)?;
-            if patch.settings.is_some() {
-                return Err(Fail(409, "This game has no settings that can be changed here yet.".into()));
-            }
-            let way = patch.way.ok_or_else(|| Fail(400, "Nothing to change was named.".into()))?;
-            app.set_way(&caller.by, &id, &way)?;
             ok(to_json(&app.games()?))
         }
         ["games", id, kind] if get => {

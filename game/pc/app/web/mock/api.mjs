@@ -40,7 +40,13 @@ function idle(s) {
 }
 
 const part = (s, id) => s.parts.find((p) => p.id === id);
-const done = (p) => Object.assign(p, { state: 'ok', installed: p.newest, can: ['undo'] });
+const can = (p, ...undo) => [...p.can.filter((c) => c !== 'undo'), ...undo];
+const done = (p) => Object.assign(p, { state: 'ok', installed: p.newest, can: can(p, 'undo'), progress: null, failed: null });
+const offer = (s, id, newest) => Object.assign(part(s, id), { newest, state: 'update', can: ['update'] });
+/** The steps a run goes through, one every STEP_MS. */
+const STEPS = [['Downloading', 30], ['Downloading', 80], ['Checking', null], ['Building', 40], ['Building', 90], ['Putting it in', null]];
+const BACK = [['Putting it in', null], ['Putting it in', null]];
+const STEP_MS = 400;
 
 const SCENARIOS = {
   playing: () => {},
@@ -59,6 +65,34 @@ const SCENARIOS = {
     idle(s);
     Object.assign(part(s, 'stream'), { newest: '0.50.0', state: 'update', can: ['update'] });
     Object.assign(part(s, 'driver'), { newest: '622.10', state: 'update', can: ['update', 'undo'] });
+  },
+  updating: (s) => {
+    idle(s);
+    part(s, 'longshot').progress = { step: 'Building', percent: 40 };
+  },
+  failed: (s) => {
+    idle(s);
+    part(s, 'longshot').failed = 'The download broke off.';
+  },
+  checking: (s) => {
+    idle(s);
+    part(s, 'longshot').progress = { step: 'Checking', percent: null };
+  },
+  // The first run fails, the next one works.
+  breaks: idle,
+  two: (s) => {
+    idle(s);
+    offer(s, 'frames', '1.8.2');
+  },
+  // The PC app replaces itself: gone for a moment (restart) or for good (restarting).
+  restart: (s) => {
+    idle(s);
+    offer(s, 'lumagame', '0.2.0');
+  },
+  restarting: (s) => {
+    idle(s);
+    offer(s, 'lumagame', '0.2.0');
+    part(s, 'lumagame').progress = { step: 'Putting it in', percent: null };
   },
   asleep: (s) => {
     idle(s);
@@ -90,7 +124,8 @@ async function world(name, fresh) {
     const made = (async () => {
       const state = await fixtures();
       (SCENARIOS[name] ?? SCENARIOS.playing)(state);
-      return { name, state, listeners: new Set(), polls: 0, hits: 0 };
+      // `kept`: the version Undo puts back, by part.
+      return { name, state, listeners: new Set(), polls: 0, hits: 0, kept: new Map([['driver', '610.88']]), failures: name === 'breaks' ? 1 : 0, down: false };
     })();
     worlds.set(name, made);
   }
@@ -110,28 +145,83 @@ async function body(req) {
   return text ? JSON.parse(text) : {};
 }
 
+const tell = (w, topic) => {
+  for (const l of w.listeners) l.write(event(topic, w.state[topic]));
+};
+
+/** How a run ends: the version moves and is noted in the list of changes, or it failed and nothing moved. */
+function finish(w, p, undo) {
+  p.progress = null;
+  if (w.failures) {
+    w.failures--;
+    p.failed = 'The download broke off.';
+    return tell(w, 'parts');
+  }
+  const from = p.installed;
+  if (undo) {
+    Object.assign(p, { installed: w.kept.get(p.id), state: 'update', can: can(p) });
+    w.kept.delete(p.id);
+  } else {
+    w.kept.set(p.id, from);
+    done(p);
+  }
+  const at = Date.now();
+  const what = { what: p.name, detail: undo ? 'Update undone' : 'Updated', by: 'Owner', from, to: p.installed, brought: null };
+  w.state.changes.forEach((c) => c.part === p.id && (c.undo = false));
+  w.state.changes.unshift({ id: `u${at}`, at, ...what, undo: !undo, part: p.id });
+  tell(w, 'parts');
+  tell(w, 'changes');
+}
+
+/** The service going away while its own program is replaced, and coming back. */
+function restart(w, p) {
+  w.down = true;
+  for (const l of w.listeners) l.end();
+  w.listeners.clear();
+  setTimeout(() => {
+    w.down = false;
+    finish(w, p, false);
+  }, 2500);
+}
+
+/** Starts an update or an undo as the program does: it answers at once and works on. */
+function begin(w, p, undo) {
+  const steps = undo ? BACK : STEPS;
+  let i = 0;
+  p.failed = null;
+  const next = () => {
+    if (i === steps.length) return w.name === 'restart' && p.id === 'lumagame' ? restart(w, p) : finish(w, p, undo);
+    const [step, percent] = steps[i++];
+    p.progress = { step, percent };
+    tell(w, 'parts');
+    setTimeout(next, STEP_MS);
+  };
+  next();
+}
+
 function mutate(w, method, parts, input) {
   const s = w.state;
   const [top, id, verb] = parts;
   if (top === 'parts') {
     const p = part(s, id);
     if (!p) return [404, 'No such part.'];
-    if (verb === 'update') done(p);
-    else if (verb === 'undo') Object.assign(p, { newest: p.installed, installed: '610.88', state: 'update', can: ['update'] });
-    else Object.assign(p, verb === 'on' ? { state: 'ok', can: ['off'] } : { state: 'off', can: ['on'] });
+    if (verb === 'update' || verb === 'undo') {
+      if (verb === 'update' && !input.version) return [400, 'The version is missing.'];
+      if (s.parts.some((o) => o.progress)) return [409, 'Another update is running.'];
+      if (verb === 'update' && input.version !== p.newest) return [409, 'That is not the newest version any more. Look again.'];
+      if (verb === 'undo' && !w.kept.has(p.id)) return [409, 'There is nothing to take back.'];
+      begin(w, p, verb === 'undo');
+    } else Object.assign(p, verb === 'on' ? { state: 'ok', can: ['off'] } : { state: 'off', can: ['on'] });
     return ['parts'];
-  }
-  if (top === 'games' && method === 'PATCH') {
-    if (input.settings) return [409, 'This cannot be changed from here yet.'];
-    s.games.find((g) => g.id === id).way = input.way;
-    return ['games'];
   }
   if (top === 'ideas') {
     s.ideas.find((i) => i.id === id).state = verb === 'accept' ? 'accepted' : 'dismissed';
     return ['ideas'];
   }
   if (top === 'changes') {
-    s.changes = s.changes.filter((c) => c.id !== id);
+    const change = s.changes.find((c) => c.id === id);
+    if (change?.part) begin(w, part(s, change.part), true);
+    else s.changes = s.changes.filter((c) => c !== change);
     return ['changes'];
   }
   if (top === 'devices') {
@@ -169,7 +259,7 @@ export function api({ art = process.env.ART } = {}) {
       res.writeHead(200, { 'content-type': file.endsWith('png') ? 'image/png' : 'image/jpeg' });
       return res.end(bytes);
     }
-    if (w.name === 'offline' || (w.name === 'gone' && w.hits++ > 0)) return req.socket.destroy();
+    if (w.name === 'offline' || w.down || ((w.name === 'gone' || w.name === 'restarting') && w.hits++ > 0)) return req.socket.destroy();
 
     if (parts[0] === 'pair') {
       if (req.method === 'POST') return json(res, { id: 'p1', code: '482 153', until: Date.now() + 300_000 });
@@ -180,7 +270,7 @@ export function api({ art = process.env.ART } = {}) {
     if (req.method === 'GET' && parts[0] === 'events') {
       res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-store' });
       for (const t of TOPICS) res.write(event(t, w.state[t]));
-      if (w.name === 'gone') return setTimeout(() => res.end(), 500);
+      if (w.name === 'gone' || w.name === 'restarting') return setTimeout(() => res.end(), 500);
       w.listeners.add(res);
       return req.on('close', () => w.listeners.delete(res));
     }
@@ -199,7 +289,7 @@ export function api({ art = process.env.ART } = {}) {
     }
     const [topic, message] = mutate(w, req.method, parts, input);
     if (typeof topic === 'number') return refuse(res, topic, message);
-    for (const l of w.listeners) l.write(event(topic, w.state[topic]));
+    tell(w, topic);
     json(res, w.state[topic]);
   };
 }

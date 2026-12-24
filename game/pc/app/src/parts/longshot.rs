@@ -1,6 +1,7 @@
 //! Longshot, the recompiled game, as far as the library starts a game with it (game/pc/games/known.ts).
 
 use super::{Facts, Look, Module};
+use crate::helper::update::longshot::LIST;
 use crate::versions::Source;
 
 pub struct Longshot;
@@ -23,6 +24,9 @@ impl Module for Longshot {
         Some(Look { game: Some(game.clone()), ..Look::installed(version.trim_start_matches('v')) })
     }
     fn source(&self, _: &Facts) -> Option<Source> {
-        Some(Source { url: "https://git.magicbean.dev/api/v1/repos/MagicBeanDev/Longshot/releases/latest", pick: |v| v["tag_name"].as_str() })
+        Some(Source { url: LIST, pick: |v| v["tag_name"].as_str() })
+    }
+    fn updates(&self) -> bool {
+        true
     }
 }

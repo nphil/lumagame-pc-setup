@@ -1,6 +1,7 @@
 import { short } from './format.ts';
 import type { Link } from './events.ts';
 import type { Now, Part, State } from './types.ts';
+import { running, stepText, trouble } from './updates.ts';
 
 export type Action =
   | { do: 'update'; label: string; ids: string[] }
@@ -9,21 +10,37 @@ export type Action =
   | { do: 'retry'; label: string };
 
 export type Headline = {
-  kind: 'loading' | 'offline' | 'asleep' | 'playing' | 'asking' | 'updates' | 'well';
+  kind: 'loading' | 'offline' | 'restarting' | 'asleep' | 'playing' | 'updating' | 'asking' | 'updates' | 'well';
   title: string;
   sub: string;
   action: Action | null;
+  /** A failed update that has not been read yet, said under the headline. */
+  trouble?: string;
 };
 
 const COUNT = ['No', 'One', 'Two', 'Three', 'Four', 'Five', 'Six', 'Seven', 'Eight', 'Nine'];
 
-export const updatable = (parts: Part[] | null): Part[] => (parts ?? []).filter((p) => p.state === 'update' && p.can.includes('update'));
+export const updatable = (parts: Part[] | null): Part[] => (parts ?? []).filter((p) => p.state === 'update' && p.can.includes('update') && !p.progress);
 
-/** The one thing that matters now, and the one button that does it. */
-export function headline(state: State, link: Link, mayUpdate = true): Headline {
-  const now: Now | null = state.now;
+type Context = {
+  mayUpdate?: boolean;
+  /** The PC app is replacing itself, so its silence is expected. */
+  restarting?: boolean;
+  /** Failures already read in Updates, by part. */
+  seen?: Record<string, string>;
+};
+
+/** The one thing that matters now, the one button that does it, and a failure not read yet. */
+export function headline(state: State, link: Link, { mayUpdate = true, restarting = false, seen = {} }: Context = {}): Headline {
   if (link === 'offline')
-    return { kind: 'offline', title: 'No answer from your PC', sub: 'It may be asleep or switched off.', action: { do: 'retry', label: 'Try again' } };
+    return restarting
+      ? { kind: 'restarting', title: 'Starting the new version', sub: 'One moment.', action: null }
+      : { kind: 'offline', title: 'No answer from your PC', sub: 'It may be asleep or switched off.', action: { do: 'retry', label: 'Try again' } };
+  return { ...matter(state, mayUpdate), trouble: trouble(state.parts, seen) };
+}
+
+function matter(state: State, mayUpdate: boolean): Headline {
+  const now: Now | null = state.now;
   if (!now) return { kind: 'loading', title: 'Asking your PC', sub: 'One moment.', action: null };
   if (!now.pc.awake) return { kind: 'asleep', title: 'Your PC is asleep', sub: 'Nothing runs until it wakes.', action: null };
 
@@ -31,6 +48,9 @@ export function headline(state: State, link: Link, mayUpdate = true): Headline {
     const way = state.games?.find((g) => g.id === now.playing!.game)?.ways.find((w) => w.id === now.playing!.way)?.name;
     return { kind: 'playing', title: now.playing.title, sub: `${way ? `${way} on` : 'Playing on'} ${now.playing.on}`, action: null };
   }
+
+  const busy = running(state.parts);
+  if (busy) return { kind: 'updating', title: `${short(busy)} is being updated`, sub: stepText(busy.progress!), action: null };
 
   const asking = state.devices?.asking[0];
   if (asking)

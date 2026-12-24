@@ -46,7 +46,6 @@ pub struct LibGame {
     pub art: Vec<ArtKind>,
     pub last_played: Option<Millis>,
     pub ways: Vec<String>,
-    pub way: String,
     pub size: Option<Drawn>,
     /// The version of the Longshot the game is started with, when it is.
     pub longshot: Option<String>,
@@ -136,13 +135,62 @@ fn base_of<'a>(titles: &'a [Title], id: &'a str) -> Option<(&'a str, &'a str)> {
 }
 
 /// The ways a game can be played: the usual one, and those listed beside it.
-pub(super) fn ways_of(titles: &[Title], game: &str) -> Option<Vec<String>> {
+fn ways_of(titles: &[Title], game: &str) -> Option<Vec<String>> {
     if !titles.iter().any(|t| t.id == game && t.is_game()) || base_of(titles, game).is_some() {
         return None;
     }
     let mut ways = vec![String::new()];
     ways.extend(WAYS.iter().filter(|w| titles.iter().any(|t| t.is_game() && t.id == format!("{game}-{w}"))).map(|w| w.to_string()));
     Some(ways)
+}
+
+/// How the library starts Longshot: the program of one of its versions, the player's profile and the words of
+/// the environment (game/pc/games/known.ts).
+pub(super) struct LongshotStart {
+    pub program: PathBuf,
+    pub profile: Option<PathBuf>,
+    pub env: Vec<(String, String)>,
+}
+
+fn is_longshot(program: &Path) -> bool {
+    file_name(program).eq_ignore_ascii_case("Longshot.exe")
+}
+
+pub(super) fn longshot_start(titles: &[Title]) -> Option<LongshotStart> {
+    titles.iter().filter(|t| t.is_game() && base_of(titles, &t.id).is_none()).find_map(|t| {
+        let words = t.words();
+        let at = words.iter().position(|w| !w.contains('='))?;
+        let program = PathBuf::from(words[at]);
+        if !is_longshot(&program) {
+            return None;
+        }
+        // `LUMAGAME_…` words are `play.exe`'s own.
+        let env = words[..at].iter().filter_map(|w| w.split_once('=')).filter(|(name, _)| !name.starts_with("LUMAGAME_"));
+        let mut rest = words[at + 1..].iter();
+        let profile = rest.find(|w| **w == "--profile").and_then(|_| rest.next()).map(PathBuf::from);
+        Some(LongshotStart { program, profile, env: env.map(|(name, value)| (name.to_string(), value.to_string())).collect() })
+    })
+}
+
+/// The launcher's `versions` folder a version's program lies in, one folder down.
+pub(super) fn versions_of(program: &Path) -> Option<&Path> {
+    program.parent()?.parent().filter(|folder| file_name(folder).eq_ignore_ascii_case("versions"))
+}
+
+/// The version a look at the library starts next: the newest build, as game/pc/games/known.ts chooses. A folder
+/// whose name begins with a dot is being made or was set aside.
+pub(super) fn newest_built(versions: &Path) -> Option<PathBuf> {
+    let built = |version: &Path| {
+        let builds = std::fs::read_dir(version.join("builds")).ok()?;
+        builds.filter_map(Result::ok).filter_map(|b| b.path().join("longshot-game.exe").metadata().ok()?.modified().ok()).max()
+    };
+    std::fs::read_dir(versions)
+        .ok()?
+        .filter_map(Result::ok)
+        .filter(|entry| !entry.file_name().to_string_lossy().starts_with('.'))
+        .filter_map(|entry| Some((built(&entry.path())?, entry.path())))
+        .max()
+        .map(|(_, version)| version)
 }
 
 pub(super) fn library(system: &dyn System) -> Result<Vec<Title>, String> {
@@ -174,7 +222,7 @@ struct Sizes {
     state: String,
 }
 
-pub(super) fn games(system: &dyn System, titles: &[Title], chosen: &BTreeMap<String, String>) -> Vec<LibGame> {
+pub(super) fn games(system: &dyn System, titles: &[Title]) -> Vec<LibGame> {
     let scaled = |t: &Title| t.words().iter().find_map(|w| w.strip_prefix(SCALED)).map(PathBuf::from);
     // The same one for all.
     let scaling = titles.iter().find_map(scaled).and_then(|p| system.file_version(&p));
@@ -191,10 +239,13 @@ pub(super) fn games(system: &dyn System, titles: &[Title], chosen: &BTreeMap<Str
                     (program.as_deref().and_then(Path::parent).map(Path::to_path_buf), program)
                 }
             };
-            // The program says its version itself: its launcher calls the folder of each by a number of its own.
-            let longshot = program.filter(|p| file_name(p).eq_ignore_ascii_case("Longshot.exe")).and_then(|p| system.file_version(&p));
+            // The program says its version itself: its launcher calls the folder of each by a number of its own. The
+            // one a start takes after the next look at the games is the newest, which may not be this one yet.
+            let longshot = program.filter(|p| is_longshot(p)).and_then(|p| {
+                let newest = versions_of(&p).and_then(newest_built).map(|version| version.join("Longshot.exe"));
+                system.file_version(newest.as_deref().unwrap_or(&p))
+            });
             let ways = ways_of(titles, &t.id).unwrap_or_else(|| vec![String::new()]);
-            let way = chosen.get(&t.id).filter(|w| ways.contains(w)).cloned().unwrap_or_default();
             LibGame {
                 id: t.id.clone(),
                 title: t.title.clone(),
@@ -204,7 +255,6 @@ pub(super) fn games(system: &dyn System, titles: &[Title], chosen: &BTreeMap<Str
                 art: [ArtKind::Portrait, ArtKind::Hero, ArtKind::Logo].into_iter().filter(|&k| t.picture(k).is_some()).collect(),
                 last_played: t.stats.as_ref().map(|s| s.last_played_unix_ms).filter(|&at| at > 0),
                 ways,
-                way,
                 // One note that is not understood costs that game's alone.
                 size: sizes.get(&t.id).and_then(|s| Sizes::deserialize(s).ok()).filter(|s| s.state == "right" || s.state == "small").map(|s| Drawn {
                     wanted: s.wanted,

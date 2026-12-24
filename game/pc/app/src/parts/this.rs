@@ -1,6 +1,8 @@
-//! This program. Its releases are not published anywhere it can ask yet, so there is no newest one.
+//! This program.
 
 use super::{Facts, Look, Module};
+use crate::helper::update::lumagame::LIST;
+use crate::versions::Source;
 
 pub struct ThisApp;
 
@@ -18,6 +20,12 @@ impl Module for ThisApp {
         "This app and what starts the games"
     }
     fn look(&self, _: &Facts) -> Option<Look> {
-        Some(Look::installed(env!("CARGO_PKG_VERSION")))
+        Some(Look::installed(crate::VERSION))
+    }
+    fn source(&self, _: &Facts) -> Option<Source> {
+        Some(Source { url: LIST, pick: |v| v["version"].as_str() })
+    }
+    fn updates(&self) -> bool {
+        true
     }
 }

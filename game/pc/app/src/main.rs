@@ -33,6 +33,12 @@ use tokio::sync::watch;
 use crate::app::App;
 use crate::helper::Job;
 
+/// The build's number: the forge's workflow counts its runs.
+pub const VERSION: &str = match option_env!("LUMAPC_VERSION") {
+    Some(version) => version,
+    None => env!("CARGO_PKG_VERSION"),
+};
+
 const USAGE: &str = "lumapc open | setup [--name <hostname>]... | remove | code | run | service | helper";
 
 /// Serves the app on `addresses` until told to stop.
@@ -59,6 +65,7 @@ fn host(app: Arc<App>, folder: &Path, port: u16, addresses: &[IpAddr], stop: wat
     });
     sample::start(app.clone());
     sample::start_daily(app.clone());
+    sample::start_updates(app.clone());
     let served = http::serve(app.clone(), page, tv, tls, stop).map_err(|e| format!("The server broke off: {e}."));
     app.watch.stop();
     served
@@ -102,6 +109,8 @@ fn windows(command: &str, arguments: &[String]) -> Result<(), String> {
         "service" => service(Role::Service),
         "helper" => service(Role::Helper),
         "setup" => win::setup::setup(&computer(), &app::names_from(arguments)?),
+        // Only the helper starts this, from its own folder (helper/update/lumagame.rs).
+        "put" => win::setup::put(),
         "remove" => win::setup::remove(),
         _ => win::setup::code(&computer()),
     }
@@ -121,7 +130,7 @@ fn main() -> ExitCode {
     }
     let result = match command {
         "run" => run(),
-        "open" | "service" | "helper" | "setup" | "remove" | "code" => windows(command, &arguments[1..]),
+        "open" | "service" | "helper" | "setup" | "remove" | "code" | "put" => windows(command, &arguments[1..]),
         _ => Err(USAGE.to_string()),
     };
     match result {

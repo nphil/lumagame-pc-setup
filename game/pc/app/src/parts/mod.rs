@@ -77,6 +77,10 @@ pub trait Module: Sync {
     fn source(&self, _: &Facts) -> Option<Source> {
         None
     }
+    /// Whether the helper can put a newer one in (`helper/update`).
+    fn updates(&self) -> bool {
+        false
+    }
     fn switch(&self, _on: bool) -> Option<Switch> {
         None
     }
@@ -134,12 +138,14 @@ pub fn list(facts: &Facts, known: &mut Remembered, now: Millis) -> (Vec<Part>, b
                 installed: look.installed,
                 newest,
                 state: if look.off { "off" } else if update { "update" } else { "ok" }.into(),
-                can: look.can.iter().map(|c| c.to_string()).collect(),
+                can: look.can.iter().copied().chain(module.updates().then_some("update")).map(String::from).collect(),
                 minutes: None,
                 since: known.since,
                 // What has no release list was looked at just now.
                 checked: if has_source { known.checked } else { Some(now) },
                 game: look.game,
+                progress: None,
+                failed: None,
             })
         })
         .collect();
@@ -173,13 +179,13 @@ mod tests {
         assert_eq!(
             seen,
             [
-                ("longshot", "update", String::new()),
+                ("longshot", "update", "update".into()),
                 ("scaling", "ok", String::new()),
-                ("frames", "off", "on".into()),
+                ("frames", "off", "on,update".into()),
                 ("driver", "ok", String::new()),
                 ("stream", "ok", String::new()),
                 ("shader-store", "off", "on".into()),
-                ("lumagame", "ok", String::new()),
+                ("lumagame", "ok", "update".into()),
             ]
         );
         assert_eq!((parts[0].game.as_deref(), parts[0].checked, parts[0].since), (Some("custom:z"), Some(5), Some(10)));

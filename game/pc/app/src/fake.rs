@@ -1,7 +1,9 @@
 //! A made-up PC whose data are the samples in `web/fixtures`, for `lumapc run` away from Windows and for the
 //! tests. The helper's jobs are the real ones, on a made-up `ProgramData` in a folder.
 
+use std::any::Any;
 use std::fs;
+use std::io::{self, Read};
 use std::net::{IpAddr, Ipv4Addr};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -9,7 +11,7 @@ use std::sync::{Arc, Mutex};
 use serde_json::{Value, json};
 
 use crate::app::{App, Machine};
-use crate::helper::{Jobs, System};
+use crate::helper::{Jobs, Player, System};
 use crate::parts::{Known, Remembered};
 use crate::store::{self, Journal, Undo};
 use crate::types::*;
@@ -167,6 +169,34 @@ impl System for FakeSystem {
     fn file_version(&self, path: &Path) -> Option<String> {
         Some(if path.ends_with("Longshot.exe") { "4.3.0" } else if path.ends_with("LosslessScaling.exe") { "3.3.0" } else { "1.8.1" }.into())
     }
+    // Nothing is downloaded or installed on a PC that is made up.
+    fn open(&self, _: &str) -> Result<Box<dyn Read + Send>, String> {
+        Err("The made-up PC has no internet.".into())
+    }
+    fn free_space(&self, _: &Path) -> Option<u64> {
+        None
+    }
+    fn scan(&self, _: &Path) -> Result<(), String> {
+        Ok(())
+    }
+    fn keep_awake(&self) -> Box<dyn Any> {
+        Box::new(())
+    }
+    fn playing(&self) -> bool {
+        false
+    }
+    fn unzip(&self, _: &Path, _: &str, _: &Path) -> Result<(), String> {
+        Err("The made-up PC unpacks nothing.".into())
+    }
+    fn player(&self) -> Result<Box<dyn Player>, String> {
+        Err("The made-up PC has no account for games.".into())
+    }
+    fn program(&self) -> io::Result<PathBuf> {
+        std::env::current_exe()
+    }
+    fn replace(&self, _: &Path) -> Result<(), String> {
+        Err("The made-up PC keeps its program.".into())
+    }
 }
 
 /// The release lists, without the internet.
@@ -180,6 +210,8 @@ impl Fetch for FakeFetch {
             json!({ "tag_name": "v1.8.1" })
         } else if url.contains("Longshot") {
             json!({ "tag_name": "v4.3.1" })
+        } else if url.ends_with("lumapc.json") {
+            json!({ "version": "0.1.0" })
         } else {
             json!({ "tag_name": "v0.49.0" })
         };
@@ -201,11 +233,9 @@ fn seed(state: &Path) -> std::io::Result<()> {
     store::save(&state.join("devices.json"), &json!({ "next": stored.len(), "devices": stored, "used_first": null }))?;
     store::save(&state.join("settings.json"), &json!({ "pc_name": now_fixture().pc.name }))?;
     store::save(&state.join("ideas.json"), &fixture::<Vec<Idea>>(include_str!("../web/fixtures/ideas.json")))?;
-    let zelda = &games_fixture()[0].id;
     let mut journal = Journal::open(state.join("changes.jsonl"));
     for change in fixture::<Vec<Change>>(include_str!("../web/fixtures/changes.json")).into_iter().rev() {
         let back = match change.what.as_str() {
-            "Zelda is sharper" => Some(Undo::Way { game: zelda.clone(), way: String::new() }),
             "Graphics kept ready" => Some(Undo::ShaderStore { on: false }),
             "Frame generation for Zelda" => Some(Undo::Frames { on: false }),
             _ => None,

@@ -36,6 +36,10 @@ export type Part = {
   since?: number | null;
   checked?: number | null;
   game?: string;
+  /** While an update or its undo runs. */
+  progress: { step: 'Downloading' | 'Checking' | 'Building' | 'Putting it in'; percent: number | null } | null;
+  /** Why the last one did not work, until the next try. */
+  failed: string | null;
 };
 
 export type Game = {
@@ -46,7 +50,6 @@ export type Game = {
   art: { portrait?: string; hero?: string; logo?: string };
   last_played?: number | null;
   ways: { id: string; name: string; line: string }[];
-  way: string;
   size: { wanted?: [number, number] | null; drawn?: [number, number] | null; state: 'right' | 'small' | 'unknown' };
   part?: string | null;
   settings: { key: string; name: string; kind: string; value: unknown; note: string | null }[];

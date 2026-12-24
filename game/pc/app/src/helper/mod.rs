@@ -4,14 +4,14 @@
 #[cfg(any(windows, test))]
 pub mod loopback;
 mod punktfunk;
+pub mod update;
 
-use std::collections::BTreeMap;
+use std::any::Any;
 #[cfg(any(windows, test))]
-use std::io::{self, Read, Write};
-#[cfg(not(any(windows, test)))]
-use std::io;
+use std::io::Write;
+use std::io::{self, Read};
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 use base64::Engine;
@@ -52,12 +52,19 @@ pub enum Job {
     ShaderStore { on: Option<bool> },
     /// Whether games get frame generation; without `on` it is only looked at.
     Frames { on: Option<bool> },
-    /// Which way a game is started with when nothing else is asked for.
-    Way { game: String, way: String },
     /// A one-time code for the first window on this PC.
     Code {},
     /// The certificate fingerprints of the devices paired with Punktfunk, and nothing else of them.
     Paired {},
+    /// Starts putting `version` of a part in, when that is still its maker's newest; `by` is who asked, for the
+    /// list of changes.
+    Update { part: String, version: String, by: String },
+    /// Starts putting the version before back.
+    UndoUpdate { part: String, by: String },
+    /// How updates stand.
+    Updates {},
+    /// The finished updates up to this one are in the list of changes.
+    UpdatesSeen { upto: u64 },
 }
 
 /// Which of the helper's two pipes a request came in on.
@@ -83,15 +90,18 @@ impl Job {
             Job::Art { .. } => "art",
             Job::ShaderStore { .. } => "shader-store",
             Job::Frames { .. } => "frames",
-            Job::Way { .. } => "way",
             Job::Code {} => "code",
             Job::Paired {} => "paired",
+            Job::Update { .. } => "update",
+            Job::UndoUpdate { .. } => "undo-update",
+            Job::Updates {} => "updates",
+            Job::UpdatesSeen { .. } => "updates-seen",
         }
     }
 
     /// Reads are asked every second while somebody looks; only what changes something is worth a line.
     fn changes(&self) -> bool {
-        matches!(self, Job::ShaderStore { on: Some(_) } | Job::Frames { on: Some(_) } | Job::Way { .. } | Job::Code {})
+        matches!(self, Job::ShaderStore { on: Some(_) } | Job::Frames { on: Some(_) } | Job::Code {} | Job::Update { .. } | Job::UndoUpdate { .. })
     }
 }
 
@@ -109,28 +119,61 @@ pub trait Helper: Send + Sync {
 }
 
 /// What of the machine the jobs touch.
-pub trait System: Send + Sync {
+pub trait System: Send + Sync + 'static {
     /// The body of a `GET` of Punktfunk's management API on this PC.
     fn punktfunk(&self, path: &str, limit: usize) -> Result<Vec<u8>, String>;
     /// The end of Punktfunk's log.
     fn punktfunk_log(&self) -> Option<String>;
     /// What `play.exe` noted of the sizes games were drawn at.
     fn sizes(&self) -> Option<String>;
-    /// `C:\ProgramData\LumaGame`: `frames` and `ways.json`.
+    /// `C:\ProgramData\LumaGame`, where `frames` is.
     fn games_folder(&self) -> PathBuf;
     /// The helper's own folder, which the service only reads.
     fn private_folder(&self) -> PathBuf;
     fn shader_store(&self, set: Option<bool>) -> Result<bool, String>;
     fn file_version(&self, path: &Path) -> Option<String>;
+    /// What a maker's address holds, to be read as it comes (`update::net`).
+    fn open(&self, url: &str) -> Result<Box<dyn Read + Send>, String>;
+    fn free_space(&self, folder: &Path) -> Option<u64>;
+    /// Has Windows Defender look at a file, where it is there.
+    fn scan(&self, file: &Path) -> Result<(), String>;
+    /// Keeps the PC from going to sleep until what is returned is dropped.
+    fn keep_awake(&self) -> Box<dyn Any>;
+    /// Whether `play.exe` runs a game.
+    fn playing(&self) -> bool;
+    /// Takes the one file `member` out of a zip into the folder `into`.
+    fn unzip(&self, zip: &Path, member: &str, into: &Path) -> Result<(), String>;
+    /// The account games are played in, while it is signed in.
+    fn player(&self) -> Result<Box<dyn Player>, String>;
+    /// This program's file.
+    fn program(&self) -> io::Result<PathBuf>;
+    fn version(&self) -> String {
+        crate::VERSION.into()
+    }
+    /// Starts `<now> put`, which outlives this service and replaces the program.
+    fn replace(&self, now: &Path) -> Result<(), String>;
     fn now(&self) -> Millis {
         store::now_ms()
     }
 }
 
+/// What is done with the rights of the account games are played in, never with the system's: what lies in that
+/// account's folders could point anywhere.
+pub trait Player {
+    fn act(&self, work: &mut dyn FnMut() -> io::Result<()>) -> io::Result<()>;
+    /// Runs a program there, without a window and at a priority below the usual, and hands each line it says to
+    /// `line`. Returns its exit code.
+    fn run(&self, program: &Path, args: &[String], env: &[(String, String)], line: &mut dyn FnMut(&str)) -> io::Result<u32>;
+}
+
+/// Punktfunk's list of games as last read.
+type Library = Option<(Instant, Vec<punktfunk::Title>)>;
+
 pub struct Jobs<S: System> {
-    system: S,
-    /// One job at a time.
-    one: Mutex<Option<(Instant, Vec<punktfunk::Title>)>>,
+    system: Arc<S>,
+    /// One job at a time on the library and the files.
+    one: Arc<Mutex<Library>>,
+    updates: Arc<update::Updates>,
 }
 
 fn game_id_ok(id: &str) -> bool {
@@ -139,7 +182,16 @@ fn game_id_ok(id: &str) -> bool {
 
 impl<S: System> Jobs<S> {
     pub fn new(system: S) -> Jobs<S> {
-        Jobs { system, one: Mutex::new(None) }
+        let updates = Arc::new(update::Updates::open(&system));
+        Jobs { system: Arc::new(system), one: Arc::new(Mutex::new(None)), updates }
+    }
+
+    fn update_run(&self) -> update::Run {
+        update::Run::new(self.system.clone(), self.updates.clone(), self.one.clone())
+    }
+
+    fn hold(&self) -> MutexGuard<'_, Library> {
+        self.one.lock().unwrap_or_else(|e| e.into_inner())
     }
 
     /// The answer to one request off a pipe.
@@ -157,8 +209,7 @@ impl<S: System> Jobs<S> {
 
     pub fn run(&self, pipe: Pipe, job: &Job) -> Result<Value, String> {
         let result = if pipe.takes(job) {
-            let mut library = self.one.lock().unwrap_or_else(|e| e.into_inner());
-            self.work(job, &mut library)
+            self.work(job)
         } else {
             Err("That job is not for this caller.".into())
         };
@@ -170,45 +221,45 @@ impl<S: System> Jobs<S> {
         result
     }
 
-    fn work(&self, job: &Job, library: &mut Option<(Instant, Vec<punktfunk::Title>)>) -> Result<Value, String> {
+    /// The reads of Punktfunk's state and what concerns updates take no turn: `/now` never waits for a maker's
+    /// list or a long job.
+    fn work(&self, job: &Job) -> Result<Value, String> {
         match job {
-            Job::StreamStatus {} => to_value(&punktfunk::status(&self.system)?),
-            Job::Paired {} => to_value(&punktfunk::paired(&self.system)?),
+            Job::StreamStatus {} => to_value(&punktfunk::status(&*self.system)?),
+            Job::Paired {} => to_value(&punktfunk::paired(&*self.system)?),
+            Job::Update { part, version, by } => self.updates.start(self.update_run(), part, Some(version), by).map(|()| Value::Null),
+            Job::UndoUpdate { part, by } => self.updates.start(self.update_run(), part, None, by).map(|()| Value::Null),
+            Job::Updates {} => to_value(&self.updates.status(&self.update_run())),
+            Job::UpdatesSeen { upto } => {
+                self.updates.seen(*upto);
+                Ok(Value::Null)
+            }
             Job::Library {} => {
-                let titles = self.titles(library, true)?;
-                to_value(&punktfunk::games(&self.system, titles, &self.ways()))
+                let mut library = self.hold();
+                let titles = self.titles(&mut library, true)?;
+                to_value(&punktfunk::games(&*self.system, titles))
             }
             Job::Art { id, kind } => {
                 if !game_id_ok(id) {
                     return Err("That is not a game of this PC.".into());
                 }
-                let titles = self.titles(library, false)?;
+                let mut library = self.hold();
+                let titles = self.titles(&mut library, false)?;
                 let path = titles.iter().find(|t| t.id == *id).and_then(|t| t.picture(*kind)).ok_or("This game has no such picture.")?;
                 let bytes = self.system.punktfunk(path, PICTURE)?;
                 let kind = image_type(&bytes).ok_or("That picture is not an image.")?;
                 Ok(json!({ "type": kind, "data": base64::engine::general_purpose::STANDARD.encode(bytes) }))
             }
-            Job::ShaderStore { on } => Ok(json!({ "on": self.system.shader_store(*on)? })),
-            Job::Frames { on } => self.frames(*on),
-            Job::Way { game, way } => {
-                if !game_id_ok(game) {
-                    return Err("That is not a game of this PC.".into());
-                }
-                let titles = self.titles(library, false)?;
-                let ways = punktfunk::ways_of(titles, game).ok_or("That is not a game of this PC.")?;
-                if !ways.iter().any(|w| w == way) {
-                    return Err("This game cannot be played that way.".into());
-                }
-                let mut all = self.ways();
-                if way.is_empty() {
-                    all.remove(game);
-                } else {
-                    all.insert(game.clone(), way.clone());
-                }
-                store::save(&self.system.games_folder().join("ways.json"), &all).map_err(|e| format!("The choice could not be saved: {e}."))?;
-                Ok(json!({}))
+            Job::ShaderStore { on } => {
+                let _one = self.hold();
+                Ok(json!({ "on": self.system.shader_store(*on)? }))
+            }
+            Job::Frames { on } => {
+                let _one = self.hold();
+                self.frames(*on)
             }
             Job::Code {} => {
+                let _one = self.hold();
                 let code = auth::token();
                 let first = FirstCode { hash: auth::hash(&code), until: self.system.now() + CODE_LIVES };
                 store::save(&self.system.private_folder().join("first.json"), &first).map_err(|e| format!("The code could not be saved: {e}."))?;
@@ -227,15 +278,11 @@ impl<S: System> Jobs<S> {
         crate::http::pin(&CertificateDer::from_pem_slice(&pem).ok()?)
     }
 
-    fn titles<'a>(&self, kept: &'a mut Option<(Instant, Vec<punktfunk::Title>)>, fresh: bool) -> Result<&'a [punktfunk::Title], String> {
+    fn titles<'a>(&self, kept: &'a mut Library, fresh: bool) -> Result<&'a [punktfunk::Title], String> {
         if fresh || kept.as_ref().is_none_or(|(at, _)| at.elapsed() > LIBRARY_KEPT) {
-            *kept = Some((Instant::now(), punktfunk::library(&self.system)?));
+            *kept = Some((Instant::now(), punktfunk::library(&*self.system)?));
         }
         Ok(kept.as_ref().map_or(&[], |(_, t)| t))
-    }
-
-    fn ways(&self) -> BTreeMap<String, String> {
-        std::fs::read(self.system.games_folder().join("ways.json")).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
     }
 
     /// The switch is what is in the folder `frames`: set aside into `frames.off` it is off, and `play.exe`
@@ -356,19 +403,25 @@ pub fn pipe_security(others: &[&str]) -> String {
 
 #[cfg(test)]
 pub(crate) mod tests {
+    use std::sync::atomic::Ordering::SeqCst;
+
     use super::punktfunk::Drawn;
+    use super::update::tests::Stage;
     use super::*;
+    use std::collections::BTreeMap;
 
     pub struct TestSystem {
         pub dir: tempfile::TempDir,
         pub answers: BTreeMap<&'static str, Vec<u8>>,
         pub log: Option<String>,
         pub shader: Mutex<bool>,
+        /// What updates meet.
+        pub stage: Arc<Stage>,
     }
 
     impl TestSystem {
         pub fn new() -> TestSystem {
-            TestSystem { dir: tempfile::tempdir().unwrap(), answers: BTreeMap::new(), log: None, shader: Mutex::new(false) }
+            TestSystem { dir: tempfile::tempdir().unwrap(), answers: BTreeMap::new(), log: None, shader: Mutex::new(false), stage: Arc::default() }
         }
     }
 
@@ -394,11 +447,68 @@ pub(crate) mod tests {
             *on = set.unwrap_or(*on);
             Ok(*on)
         }
+        /// A file that begins with `version ` says its own.
         fn file_version(&self, path: &Path) -> Option<String> {
+            if let Some(version) = std::fs::read_to_string(path).ok().as_deref().and_then(|text| text.strip_prefix("version ")) {
+                return Some(version.to_string());
+            }
+            // A version's folder named for its release holds that release, also one that was set aside.
+            if path.ends_with("Longshot.exe")
+                && let Some(release) = path.parent().and_then(Path::file_name).and_then(|n| n.to_str()?.trim_start_matches('.').strip_prefix('v'))
+            {
+                return Some(release.to_string());
+            }
             Some(if path.ends_with("Longshot.exe") { "4.3.0" } else if path.ends_with("LosslessScaling.exe") { "3.3.0" } else { "1.8.1" }.into())
         }
+        fn open(&self, url: &str) -> Result<Box<dyn Read + Send>, String> {
+            let bytes = self.stage.web.lock().unwrap().get(url).cloned().ok_or_else(|| format!("nothing at {url}"))?;
+            Ok(Box::new(io::Cursor::new(bytes)))
+        }
+        fn free_space(&self, _: &Path) -> Option<u64> {
+            *self.stage.free.lock().unwrap()
+        }
+        fn scan(&self, _: &Path) -> Result<(), String> {
+            self.stage.meet("scan")
+        }
+        fn keep_awake(&self) -> Box<dyn Any> {
+            self.stage.awake.fetch_add(1, SeqCst);
+            struct Awake(Arc<Stage>);
+            impl Drop for Awake {
+                fn drop(&mut self) {
+                    self.0.awake.fetch_sub(1, SeqCst);
+                }
+            }
+            Box::new(Awake(self.stage.clone()))
+        }
+        fn playing(&self) -> bool {
+            self.stage.playing.load(SeqCst)
+        }
+        /// The made-up zip is the file it holds.
+        fn unzip(&self, zip: &Path, member: &str, into: &Path) -> Result<(), String> {
+            self.stage.meet("unzip")?;
+            std::fs::copy(zip, into.join(member)).map(drop).map_err(|e| e.to_string())
+        }
+        fn player(&self) -> Result<Box<dyn Player>, String> {
+            self.stage.meet("player")?;
+            Ok(Box::new(self.stage.clone()))
+        }
+        fn program(&self) -> io::Result<PathBuf> {
+            let program = self.dir.path().join("lumapc.exe");
+            if !program.exists() {
+                std::fs::write(&program, "the program in use")?;
+            }
+            Ok(program)
+        }
+        fn version(&self) -> String {
+            "0.1.5".into()
+        }
+        fn replace(&self, now: &Path) -> Result<(), String> {
+            self.stage.meet("replace")?;
+            self.stage.replaced.lock().unwrap().push(now.to_path_buf());
+            Ok(())
+        }
         fn now(&self) -> Millis {
-            1000
+            1000 + self.stage.later.load(SeqCst)
         }
     }
 
@@ -436,13 +546,10 @@ pub(crate) mod tests {
             r#"{"job":"frames","values":{"on":true,"path":"C:\\x"}}"#,
             r#"{"job":"shader-store","values":{"on":1}}"#,
             r#"{"job":"art","values":{"id":"steam:1","kind":"../../token"}}"#,
-            r#"{"job":"way","values":{"game":"steam:1"}}"#,
             "not json",
         ] {
             assert!(refused(&jobs, Pipe::Service, bad).is_some(), "{bad}");
         }
-        assert!(refused(&jobs, Pipe::Service, r#"{"job":"way","values":{"game":"steam:1","way":"rt"}}"#).is_some(), "Kena has no ray tracing way");
-        assert!(refused(&jobs, Pipe::Service, r#"{"job":"way","values":{"game":"steam:404","way":""}}"#).is_some());
         assert!(refused(&jobs, Pipe::Service, r#"{"job":"art","values":{"id":"..","kind":"hero"}}"#).is_some());
     }
 
@@ -552,16 +659,15 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn the_library_joins_ways_skips_what_is_no_game_and_keeps_the_choice() {
+    fn the_library_joins_ways_and_skips_what_is_no_game() {
         let jobs = jobs();
-        jobs.run(Pipe::Service, &Job::Way { game: "custom:z".into(), way: "120".into() }).unwrap();
         let games: Vec<LibGame> = serde_json::from_value(jobs.run(Pipe::Service, &Job::Library {}).unwrap()).unwrap();
         assert_eq!(games.iter().map(|g| g.id.as_str()).collect::<Vec<_>>(), ["steam:1", "custom:z"]);
         let (kena, zelda) = (&games[0], &games[1]);
         assert_eq!((kena.ways.clone(), kena.last_played, kena.art.clone()), (vec!["".to_string(), "120".into()], Some(77), vec![ArtKind::Portrait]));
         assert_eq!((kena.scaling.as_deref(), zelda.scaling.as_deref()), (Some("3.3.0"), None));
         assert_eq!((kena.size, zelda.size), (Some(Drawn { wanted: [3840, 2160], drawn: None, right: false }), None));
-        assert_eq!((zelda.ways.clone(), zelda.way.as_str(), zelda.longshot.as_deref()), (vec!["".into(), "120".into()], "120", Some("4.3.0")));
+        assert_eq!((zelda.ways.clone(), zelda.longshot.as_deref()), (vec!["".into(), "120".into()], Some("4.3.0")));
     }
 
     #[test]

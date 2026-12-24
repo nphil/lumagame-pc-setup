@@ -48,14 +48,6 @@ before = await places();
 await b.js(`${q('.slot button')}.click()`);
 await sleep(700);
 say(/game is running/.test(await text('.why')) && (await text('h1')) === 'One update is ready' && (await places()) === before, 'a refusal is said beside the button and nothing moves');
-await b.open({ mock: 'refuse', tab: 'games' });
-await b.js(`document.querySelectorAll('[aria-label="Way to play"] button')[1].click()`);
-await sleep(700);
-say(
-  (await b.js(`document.querySelector('[role=radio][aria-checked=true] .way-name').textContent.trim()`)) === 'Sharp' && /game is running/.test(await text('article .why')),
-  'a refused way keeps the old one and says why',
-);
-
 await b.open({ mock: 'playing' });
 say(!(await b.js(`!!${q('.slot button')}`)) && (await text('.figures dd')).startsWith('119'), 'a running game shows its figures and no button');
 
@@ -147,7 +139,115 @@ await b.js(`[...document.querySelectorAll('button')].find((x) => x.textContent.t
 await sleep(200);
 say(!!token?.startsWith('lg_') && !(await b.js(`!!${q('code')}`)), 'an agent token is shown once');
 
-const errors = b.errors.filter((e) => !/status of (401|404|409)/.test(e));
+// An update from the press to done, and back with Undo: the row says each state and keeps its height throughout,
+// on the desktop and on a narrow phone with twice the text.
+const row = (name) => `[...document.querySelectorAll('#panel li')].find((li) => li.querySelector('.title')?.textContent === ${JSON.stringify(name)})`;
+const press = (label) => b.js(`document.querySelector('[aria-label="${label}"]').click()`);
+/** Notes every state a row goes through: its words, its height, how many buttons can be pressed, its bar. */
+const record = (name) =>
+  b.js(`(() => {
+    const seen = (window.seen = []);
+    const look = () => {
+      const li = ${row(name)};
+      if (!li) return;
+      seen.push({
+        line: li.querySelector('.says .line:not(.ghost)').textContent.replaceAll('\\u00a0', ' '),
+        height: Math.round(li.getBoundingClientRect().height),
+        buttons: [...li.querySelectorAll('button')].filter((x) => !x.closest('[inert]') && getComputedStyle(x).visibility === 'visible').length,
+        bar: !!li.querySelector('[role=progressbar]'),
+        title: document.querySelector('h1').textContent,
+      });
+    };
+    look();
+    new MutationObserver(look).observe(document.querySelector('.app'), { subtree: true, childList: true, characterData: true, attributes: true });
+  })()`);
+const states = () => b.js('window.seen');
+const rowSays = (name, words) => b.until(`${row(name)}?.querySelector('.says .line:not(.ghost)').textContent.includes(${JSON.stringify(words)})`, words);
+const during = (all) => all.filter((s) => s.bar);
+const steady = (all) => new Set(all.map((s) => s.height)).size === 1;
+
+for (const [where, width, height, zoom] of [['desktop', 1440, 900, 1], ['360 px, 200 % text', 360, 780, 2]]) {
+  await b.size(width, height, 1, width < 1100);
+  await b.open({ mock: 'update', tab: 'updates' });
+  if (zoom > 1) await b.js(`document.documentElement.style.fontSize = '${16 * zoom}px'`);
+  await sleep(300);
+  await record('Zelda');
+  await press('Update Zelda');
+  await rowSays('Zelda', 'is in');
+  let all = await states();
+  say(
+    during(all).some((s) => /^Building 40 %$/.test(s.line)) && during(all).some((s) => s.line === 'Checking') && during(all).every((s) => s.buttons === 0),
+    `${where}: an update shows its step and share, a bar and no button`,
+  );
+  say(during(all).every((s) => s.title === 'Zelda is being updated') && all.at(-1).title === 'All is well', `${where}: the headline says it too`);
+  say(all.at(-1).line === '4.3.1 is in' && all.at(-1).buttons === 1, `${where}: done says the version and offers Undo`);
+  say(steady(all), `${where}: the row keeps its height through an update (${[...new Set(all.map((s) => s.height))].join(', ')})`);
+  await record('Zelda');
+  await press('Undo Zelda');
+  await rowSays('Zelda', 'is back');
+  all = await states();
+  say(during(all).length > 0 && during(all).every((s) => s.buttons === 0) && all.at(-1).line === '4.3.0 is back', `${where}: Undo goes the same way`);
+  say(steady(all), `${where}: the row keeps its height through an undo (${[...new Set(all.map((s) => s.height))].join(', ')})`);
+}
+
+await b.size(1440, 900);
+await b.open({ mock: 'update', tab: 'tweaks' });
+say((await b.js(`fetch('/api/v1/parts/longshot/update', { method: 'POST' }).then((r) => r.status)`)) === 400, 'the pretend service refuses an update with no version, as the real one does');
+
+// A failure says why, offers another try, and the start screen says it until it was seen in Updates.
+await b.open({ mock: 'breaks', tab: 'updates' });
+await record('Zelda');
+await press('Update Zelda');
+await rowSays('Zelda', 'broke off');
+let all = await states();
+say(all.at(-1).buttons === 1 && (await b.js(`!!document.querySelector('[aria-label="Try again: Zelda"]')`)) && steady(all), 'a failure takes the line and offers Try again, in the same height');
+await press('Try again: Zelda');
+await rowSays('Zelda', 'is in');
+say(true, 'and the next try brings it in');
+
+await b.size(390, 844, 2, true);
+await b.open({ mock: 'failed', tab: 'games' });
+say((await text('.why')) === 'Zelda: The download broke off.', 'the start screen says a failure that was not read yet');
+await b.js(`${q('#tab-updates')}.click()`);
+await sleep(100);
+await b.js(`${row('Zelda')}.scrollIntoView({ block: 'center' })`);
+await sleep(400);
+say((await text('.why')) === '', 'and stops once it was seen in Updates');
+await b.js('scrollTo(0, 0)');
+await sleep(200);
+say((await text('.why')) === '', 'and does not say it again');
+
+// Update all: one after the other, each with the version shown. The pretend service refuses a second one at a time.
+await b.size(1440, 900);
+await b.open({ mock: 'two', tab: 'updates' });
+await record('Frame generation');
+await b.js(`${q('.slot button')}.click()`);
+await rowSays('Zelda', 'is in');
+await rowSays('Frame generation', 'is in');
+all = await states();
+say(all.some((s) => s.bar) && !all.some((s) => /running/.test(s.line)), 'Update all brings them in one after the other');
+
+// The PC app replacing itself is not "no answer", unless it stays away.
+await b.open({ mock: 'restart', tab: 'updates' });
+await record('LumaGame on the PC');
+await press('Update LumaGame on the PC');
+await b.until(`${q('h1')}.textContent === 'Starting the new version'`, 'restarting');
+say(!(await b.js(`!!${q('.stale')}`)), 'while the PC app restarts the page says so and calls nothing stale');
+await rowSays('LumaGame on the PC', '0.2.0 is in');
+all = await states();
+say(!all.some((s) => /No answer/.test(s.title)) && steady(all), 'it comes back without ever saying no answer');
+
+// Silence longer than the grace (shortened here) is an ordinary no answer.
+const { identifier } = await b.send('Page.addScriptToEvaluateOnNewDocument', {
+  source: 'const later = window.setTimeout.bind(window); window.setTimeout = (fn, ms, ...rest) => later(fn, ms === 90000 ? 1500 : ms, ...rest);',
+});
+await b.open({ mock: 'restarting' });
+await b.until(`${q('h1')}.textContent === 'Starting the new version'`, 'restarting');
+await b.until(`${q('h1')}.textContent === 'No answer from your PC'`, 'gave up');
+say(true, 'after the grace it is no answer from the PC');
+await b.send('Page.removeScriptToEvaluateOnNewDocument', { identifier });
+
+const errors = b.errors.filter((e) => !/status of (400|401|404|409)|ERR_(EMPTY_RESPONSE|CONNECTION|INCOMPLETE)|Failed to load resource/.test(e));
 say(errors.length === 0, `no page errors, CSP refusals or outside requests ${errors.slice(0, 3).join(' | ')}`);
 await b.stop();
 console.log(`${passed} passed, ${failed} failed`);

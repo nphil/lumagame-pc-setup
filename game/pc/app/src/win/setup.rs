@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::{Duration, Instant};
 
-use super::pipe::{self, OWNER_PIPE};
+use super::pipe::{self, OWNER_PIPE, SERVICE_PIPE};
 use super::service::{ACCOUNT, HELPER, SERVICE};
 use super::sys;
 use super::system::games_folder;
@@ -128,6 +128,40 @@ fn need_admin() -> Result<(), String> {
     if sys::is_admin() { Ok(()) } else { Err("This needs an administrator.".into()) }
 }
 
+fn runs(service: &str) -> bool {
+    run("sc.exe", &["query", service]).is_ok_and(|said| said.lines().any(|l| l.contains("STATE") && l.split_whitespace().nth(2) == Some("4")))
+}
+
+/// Whether both services run and the helper answers, and still do a while later: a program that ends soon after
+/// its start would pass one look.
+fn up() -> bool {
+    let both = || runs(SERVICE) && runs(HELPER) && pipe::ask(SERVICE_PIPE, &Job::Updates {}).is_ok();
+    let until = Instant::now() + Duration::from_secs(30);
+    while !both() {
+        if Instant::now() > until {
+            return false;
+        }
+        std::thread::sleep(Duration::from_millis(500));
+    }
+    std::thread::sleep(Duration::from_secs(10));
+    both()
+}
+
+/// Run by the helper from `update\now.exe`, a copy of the program in use: the new one, `next.exe` beside it, sets
+/// itself up, which stops the helper. Should it not come up, this one is set up again. What is left beside it,
+/// `done` or `back`, tells the helper that runs then how it went (helper/update/lumagame.rs).
+pub fn put() -> Result<(), String> {
+    need_admin()?;
+    let now = std::env::current_exe().map_err(|e| e.to_string())?;
+    let folder = now.parent().ok_or("This program has no folder.")?;
+    let tried = Command::new(folder.join("next.exe")).arg("setup").creation_flags(CREATE_NO_WINDOW).status();
+    let good = tried.is_ok_and(|s| s.success()) && up();
+    let again = if good { Ok(()) } else { setup("localhost", &[]) };
+    let word = folder.join(if good { "done" } else { "back" });
+    std::fs::write(&word, "").map_err(|e| format!("{} could not be written: {e}", word.display()))?;
+    again
+}
+
 pub fn setup(computer: &str, names: &[String]) -> Result<(), String> {
     need_admin()?;
     stop(SERVICE)?;
@@ -168,7 +202,12 @@ pub fn setup(computer: &str, names: &[String]) -> Result<(), String> {
     if kept {
         run("icacls.exe", &[&key.to_string_lossy(), "/inheritance:r", "/grant:r", &format!("{account}:F"), "/q"])?;
     }
-    std::fs::write(helper.join("owner.txt"), sys::current_sid().map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
+    let owner = helper.join("owner.txt");
+    let sid = sys::current_sid().map_err(|e| e.to_string())?;
+    // An update is put in by the system, which leaves the account that set the app up as the owner.
+    if format!("*{sid}") != SYSTEM || !owner.exists() {
+        std::fs::write(owner, sid).map_err(|e| e.to_string())?;
+    }
     let settings = pc.join("settings.json");
     if !names.is_empty() || !settings.exists() {
         add_names(&settings, names)?;

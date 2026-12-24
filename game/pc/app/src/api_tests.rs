@@ -88,7 +88,8 @@ fn each_scope_opens_only_its_own_doors() {
     assert!(!refused(&suggests, "POST", "/api/v1/ideas", idea));
     for (method, path, body) in [
         ("POST", "/api/v1/parts/frames/off", ""),
-        ("PATCH", "/api/v1/games/steam:1954200", r#"{"way":"120"}"#),
+        ("POST", "/api/v1/parts/frames/update", r#"{"version":"1.8.2"}"#),
+        ("POST", "/api/v1/parts/frames/undo", ""),
         ("POST", "/api/v1/changes/c5/undo", ""),
         ("POST", "/api/v1/ideas/i1/accept", ""),
     ] {
@@ -195,19 +196,18 @@ fn answers_have_the_fields_of_the_samples() {
 fn a_change_is_listed_with_who_asked_and_can_be_undone() {
     let bed = Bed::new();
     let auth = token(&bed, &[Scope::Change]);
-    let way = |auth: &str| get(&bed, "/api/v1/games", auth)[1]["way"].clone();
-    let patch = send(&bed, "PATCH", "/api/v1/games/steam%3A1954200", &[("authorization", &auth)], r#"{"way":"120"}"#);
-    assert_eq!(patch.status, 200);
-    assert_eq!(way(&auth), "120");
+    let frames = |auth: &str| get(&bed, "/api/v1/parts", auth).as_array().unwrap().iter().find(|p| p["id"] == "frames").unwrap()["state"].clone();
+    assert_eq!(send(&bed, "POST", "/api/v1/parts/frames/off", &[("authorization", &auth)], "").status, 200);
+    assert_eq!(frames(&auth), "off");
     let change = get(&bed, "/api/v1/changes", &auth)[0].clone();
-    assert_eq!((change["by"].as_str(), change["from"].as_str(), change["to"].as_str(), change["undo"].as_bool()), (Some("Claude"), Some("Sharp"), Some("Smooth"), Some(true)));
+    assert_eq!((change["by"].as_str(), change["from"].as_str(), change["to"].as_str(), change["undo"].as_bool()), (Some("Claude"), Some("on"), Some("off"), Some(true)));
 
     let undo = format!("/api/v1/changes/{}/undo", change["id"].as_str().unwrap());
     assert_eq!(send(&bed, "POST", &undo, &[("authorization", &auth)], "").status, 200);
-    assert_eq!(way(&auth), "");
+    assert_ne!(frames(&auth), "off");
     assert_eq!(send(&bed, "POST", &undo, &[("authorization", &auth)], "").status, 409);
     let changes = get(&bed, "/api/v1/changes", &auth);
-    assert_eq!((changes[0]["to"].as_str(), changes[1]["undo"].as_bool()), (Some("Sharp"), Some(false)));
+    assert_eq!((changes[0]["to"].as_str(), changes[1]["undo"].as_bool()), (Some("on"), Some(false)));
 }
 
 #[test]
@@ -215,10 +215,11 @@ fn what_cannot_be_done_yet_is_a_409_with_a_sentence() {
     let bed = Bed::new();
     let auth = token(&bed, &[Scope::Change]);
     for (method, path, request) in [
-        ("POST", "/api/v1/parts/longshot/update", ""),
+        ("POST", "/api/v1/parts/driver/update", r#"{"version":"621.47"}"#),
         ("POST", "/api/v1/parts/driver/undo", ""),
         ("POST", "/api/v1/parts/driver/off", ""),
-        ("PATCH", "/api/v1/games/steam:1954200", r#"{"settings":{"hdr":true}}"#),
+        // The sample PC is being played on.
+        ("POST", "/api/v1/parts/frames/update", r#"{"version":"1.8.1"}"#),
     ] {
         let reply = send(&bed, method, path, &[("authorization", &auth)], request);
         assert_eq!(reply.status, 409, "{path}");
@@ -237,10 +238,10 @@ fn mcp_lists_and_does_only_what_the_caller_may() {
     assert_eq!(rpc(&suggests, "initialize", json!({ "protocolVersion": "2025-03-26" }))["protocolVersion"], "2025-03-26");
     let names = |auth: &str| rpc(auth, "tools/list", json!({}))["tools"].as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap().to_string()).collect::<Vec<_>>();
     assert_eq!(names(&suggests), ["list_parts", "list_games", "list_changes", "suggest"]);
-    assert_eq!(names(&changes).last().unwrap(), "set_way");
-    let set = json!({ "name": "set_way", "arguments": { "game": "steam:1954200", "way": "120" } });
-    assert_eq!(rpc(&suggests, "tools/call", set.clone())["isError"], true);
-    assert_eq!(rpc(&changes, "tools/call", set)["isError"], false);
+    assert_eq!(names(&changes), ["list_parts", "list_games", "list_changes", "suggest"]);
+    let idea = json!({ "name": "suggest", "arguments": { "title": "t", "text": "x", "advice": "do" } });
+    assert_eq!(rpc(&token(&bed, &[Scope::Read]), "tools/call", idea.clone())["isError"], true);
+    assert_eq!(rpc(&suggests, "tools/call", idea)["isError"], false);
     let idea = json!({ "name": "suggest", "arguments": { "title": "t", "text": "x", "advice": "do", "source": "file:///c:/x" } });
     assert_eq!(rpc(&suggests, "tools/call", idea)["isError"], true, "a source is a web address");
     let notified = send(&bed, "POST", "/api/v1/mcp", &[("authorization", &suggests)], r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#);

@@ -67,6 +67,7 @@
   --lu-motion-card: 180ms;
   --lu-motion-layer: 220ms;
   --lu-motion-spring: 260ms;
+  --lu-motion-progress: 600ms;
   --lu-ease: cubic-bezier(0.33, 1, 0.68, 1);
   --lu-ease-press: cubic-bezier(0.2, 0, 0, 1);
   --lu-spin: 900ms;
@@ -124,5 +125,6 @@
     --lu-motion-card: 0ms;
     --lu-motion-layer: 100ms;
     --lu-motion-spring: 0ms;
+    --lu-motion-progress: 0ms;
   }
 }

@@ -6,6 +6,7 @@ use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
 use crate::app::App;
+use crate::store::log;
 
 const AFTER_ASKED: Duration = Duration::from_secs(5);
 /// Parts and games change seldom; with a page open they are looked at this often.
@@ -42,6 +43,51 @@ impl Watch {
         }
         !self.stop.load(Ordering::Relaxed)
     }
+}
+
+/// Raised when an update was started.
+#[derive(Default)]
+pub struct Signal {
+    raised: Mutex<bool>,
+    wake: Condvar,
+}
+
+impl Signal {
+    pub fn raise(&self) {
+        *self.raised.lock().unwrap_or_else(|e| e.into_inner()) = true;
+        self.wake.notify_all();
+    }
+
+    fn wait(&self) {
+        let mut raised = self.raised.lock().unwrap_or_else(|e| e.into_inner());
+        while !*raised {
+            raised = self.wake.wait(raised).unwrap_or_else(|e| e.into_inner());
+        }
+        *raised = false;
+    }
+}
+
+/// While an update runs, the helper is asked once a second how it goes; otherwise it is not asked at all. Once
+/// at the start too, since one may have run while this service did not, and the helper may not answer yet then.
+pub fn start_updates(app: Arc<App>) -> std::thread::JoinHandle<()> {
+    std::thread::spawn(move || {
+        loop {
+            let mut misses = 0;
+            loop {
+                match app.follow_updates() {
+                    Ok(false) => break,
+                    Ok(true) => misses = 0,
+                    Err(_) if misses < 60 => misses += 1,
+                    Err(why) => {
+                        log(&format!("how the update goes is not known: {why}"));
+                        break;
+                    }
+                }
+                std::thread::sleep(Duration::from_secs(1));
+            }
+            app.update_started.wait();
+        }
+    })
 }
 
 /// The sampling thread. It sleeps on a condition while nobody looks, so it costs no processor time then.

@@ -78,6 +78,7 @@ test("Longshot is listed as the game it is and started the one way its guide all
   const newest = version("v4.3.0", 20);
   version("v4.2.0", 18);
   put(`${dir}/Longshot/data/versions/v4.4.0/Longshot.exe`);
+  version(".v4.5.0", 28); // being made by the app on the PC, or set aside by its Undo
   const other = path.dirname(put(`${dir}/Longshot/data/profiles/p-12345678/profile.json`));
   const profile = path.dirname(put(`${dir}/Longshot/data/profiles/default/profile.json`));
   fs.utimesSync(put(`${dir}/Longshot/data/profiles/default/settings/settings.toml`), new Date(), new Date(Date.now() + 5000));

@@ -600,7 +600,12 @@ if ($exe) {
     if ($Frames -eq 'off') {
         Part "games are left with the frame generation Nvidia allows them" { -not (Test-Path $library) } { Remove-Item "$resting\frames\*" -Recurse }
     } elseif ($card -and ($Frames -eq 'on' -or (Test-Path $library))) {
-        Part "games that are played alone may use Nvidia's frame generation on this $card" { (Get-FileHash $library).Hash -eq $unlockerHash } {
+        # A newer one that the app on the PC put in stays.
+        $isAtLeastPinned = {
+            $at = (Get-Item $library -ErrorAction SilentlyContinue).VersionInfo
+            $at -and [version]::new($at.FileMajorPart, $at.FileMinorPart, $at.FileBuildPart) -ge ([version]([regex]::Match($unlocker, '/v([\d.]+)/').Groups[1].Value))
+        }
+        Part "games that are played alone may use Nvidia's frame generation on this $card" $isAtLeastPinned {
             $zip = "$env:TEMP\frames.zip"
             Invoke-WebRequest $unlocker -OutFile $zip -UseBasicParsing
             Expand-Archive $zip "$env:TEMP\frames" -Force
