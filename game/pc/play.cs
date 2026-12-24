@@ -145,8 +145,13 @@ class Play : Form {
     }
 
     void Blink() {
-        if (tv && !streamed && game.IsAside && Native.Awake() - since < Streams) {
-            var its = new Rectangle(Native.Screens().Find(s => s.Tv).At.Location, new Size(8, 8));
+        if (tv && !streamed && Native.Awake() - since < Streams) {
+            var its = Native.Screens().Find(s => s.Tv).At;
+            if (!game.IsAside) {
+                game.Smoothen(its);
+                return;
+            }
+            its.Size = new Size(8, 8);
             if (dot == null) dot = new Black();
             if (dot.Bounds != its) dot.Over(its, "", IntPtr.Zero);
             dot.BackColor = dot.BackColor == Color.Black ? Color.FromArgb(1, 1, 1) : Color.Black;
@@ -330,8 +335,8 @@ class Game {
     protected virtual string Id { get { return id; } }
     Fit fit;
     readonly Smooth smooth;
-    /// It is to start again, once the game is back on the TV: a program that starts while the picture for the TV is being set up can break that off.
-    bool starts;
+    /// It is to begin again, once the game fills the TV.
+    bool returns;
     readonly string id;
     string Program() { return start.Substring(0, start.Length - After(start).Length).Trim(' ', '"'); }
 
@@ -506,11 +511,21 @@ class Game {
         if (isIt && !WasThere) IsThere(Native.OwnerOf(window));
         if (WasThere && loaded != true && Native.Awake() - arrived < TimeSpan.FromMinutes(1)) SeeWhatItLoaded();
         if (isIt && fit != null && front == window) fit.Look(Native.Awake() - arrived, tv);
-        if (Fills && starts) smooth.Start();
-        starts &= !Fills;
+        if (Fills && returns) smooth.GoOn();
+        returns &= !Fills;
         if (Fills && smooth != null && front == window) smooth.Look(tv);
         if (Fills && front == window) Native.KeepPointer(tv);
         return isIt;
+    }
+
+    /// The TV's screen is there and its picture is not yet: Lossless Scaling's first second and a half, which has none, belongs there.
+    public void Smoothen(Rectangle tv) {
+        if (!returns || !Covers(Rectangle.Intersect(Native.At(Window), tv), tv)) return;
+        if (!IsInFront) Front(Window, tv);
+        if (!IsInFront) return;
+        returns = false;
+        smooth.GoOn();
+        smooth.Look(tv);
     }
 
     /// As large as the TV's screen, or nearly.
@@ -636,8 +651,8 @@ class Game {
     /// The TV does not show it now. It is silent at once, and stands still when it may, and `turned` if it stepped aside.
     public void Wait(bool turned) {
         if (still) return;
-        if (!quiet) {
-            if (smooth != null) Smooth.Stop();
+        bool begins = !quiet;
+        if (begins) {
             Native.FreePointer();
             goesOn = !StandsStill();
             if (goesOn) Log.Say("the game goes on without a sound");
@@ -647,10 +662,11 @@ class Game {
             Log.Say("the game stands still");
             still = true;
             foreach (var one in Live()) one.Halt();
-            return;
+        } else {
+            // Every second: with the TV's screen its loudspeaker is gone too, and the game goes to the PC's own.
+            Sound.Mute(Live().ConvertAll(one => one.Id), true);
         }
-        // Every second: with the TV's screen its loudspeaker is gone too, and the game goes to the PC's own.
-        Sound.Mute(Live().ConvertAll(one => one.Id), true);
+        if (begins && smooth != null) smooth.Start();
     }
 
     public void GoOn() {
@@ -660,7 +676,7 @@ class Game {
             foreach (var one in known) one.GoOn();
         }
         if (still || quiet) {
-            starts = smooth != null;
+            returns = smooth != null;
             Slept();
         }
         still = quiet = false;

@@ -695,8 +695,16 @@ $made = ([xml](Get-Content 'C:\Users\Game\AppData\Local\Lossless Scaling\Setting
 Must "and makes what the screen takes, $($made.LSFG3Target) a second" ($made.FrameGeneration -eq 'LSFG4' -and [int]$made.LSFG3Target -gt 1)
 Start-Sleep 12
 Must 'it is left alone from then on' ((Open LosslessScaling).Count -eq 1 -and -not (Noted 'Lossless Scaling has ended'))
+$over = (Open LosslessScaling).Id
+Listen-There
+Start-Sleep 5
+Streams 'false'
+Must 'when nobody looks the one over the game is gone, and another is ready' (Until 20 { $ready = (Open LosslessScaling).Id; $ready -and $ready -ne $over })
+$ready = (Open LosslessScaling).Id
+Streams 'true'
+Must 'which begins with the return' (Until 10 { (Open LosslessScaling).Id -eq $ready -and "$(Get-Content C:\Users\Game\AppData\Local\LumaGame\play.txt -Raw)" -match '(?s)the TV looks again.*Lossless Scaling has begun' })
 As-Game 'tsdiscon.exe'
-Must 'nothing of it stays while the TV is away' (Until 60 { (Open LosslessScaling).Count -eq 0 })
+Must 'nor does that one stay over the game when the account is off the screen' (Until 60 { (Open LosslessScaling).Id -ne $ready })
 Must 'Punktfunk has started anew here too' (Until 60 { (Seen).seat.state -eq 'stopped' })
 & curl.exe -sSk -X POST -H "Authorization: Bearer $token" "$at/profiles/$id/wake"
 Must 'the account is back' (Until 60 { (Front) -eq $game -and (Seen).seat.state -eq 'ready' })

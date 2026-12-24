@@ -30,8 +30,9 @@ class Smooth {
         "</GameProfiles></Settings>";
 
     readonly string program;
-    int tried;
-    bool works;
+    int tried, rate;
+    /// `waited`: it was open before the game came back, for as long as nobody looked.
+    bool works, waited;
     TimeSpan asked;
 
     public Smooth(string program) { this.program = program; }
@@ -44,18 +45,31 @@ class Smooth {
         return Native.Processes().FindAll(one => one.Name.Equals("LosslessScaling.exe", StringComparison.OrdinalIgnoreCase)).ConvertAll(one => Running.At(one.Id)).FindAll(one => one != null);
     }
 
-    /// It comes up with a window of its own, for a moment in front: before the game is the time for it, and right as one that stood still goes on.
+    /// It comes up with a window of its own, for a moment in front, and is ready after three seconds: before the game is the time for it, and as the TV
+    /// leaves one, for when it comes back. The one that is over the game ends, or it would come up on a monitor at the desk.
     public void Start() {
         tried = 0;
         works = false;
         Open();
     }
 
+    /// The game is back on the TV.
+    public void GoOn() {
+        var tv = Native.Screens().Find(s => s.Tv);
+        if (Its().Count == 0 || tv.Tv && Native.RateOf(tv) != rate) {
+            Start();
+            return;
+        }
+        waited = true;
+        asked = Native.Awake() - Begins;
+    }
+
     void Open() {
         Stop();
         var tv = Native.Screens().Find(s => s.Tv);
+        waited = false;
         if (!tv.Tv) return;
-        int rate = Native.RateOf(tv);
+        rate = Native.RateOf(tv);
         try {
             Directory.CreateDirectory(Path.GetDirectoryName(settings));
             File.WriteAllText(settings, string.Format(Written, rate));
@@ -79,12 +93,11 @@ class Smooth {
         else if (now - asked >= Begins) {
             asked = now;
             if (++tried > Tries) Log.Say("Lossless Scaling does not begin with this game");
-            else if (its.Count == 0) Open();
+            else if (its.Count == 0 || waited && tried > 1) Open();
             else Native.Press(Switch);
         }
     }
 
-    /// Nothing of it stays: over a game that stands still it would come up on a monitor at the desk.
     public static void Stop() {
         var its = Its();
         foreach (var one in its) one.End();
