@@ -76,18 +76,18 @@ class Frames {
     }
 
     /// After the end of a game whose window was `program`'s and that `brings` frame generation: puts it there, or under its next name when the
-    /// program did not load it.
-    public static void Give(string program, bool brings, bool loaded) {
+    /// program did not load it. `loaded` is `null` when nobody saw what the program loaded: then it stays as it is.
+    public static void Give(string program, bool brings, bool? loaded) {
         try {
             var one = Of(program);
-            if (!File.Exists(library) || one == null && !brings || one != null && !one.IsThere) return;
-            if (loaded && new FileInfo(one.At).Length == new FileInfo(library).Length) return;
-            if (one == null) one = new Frames(program, "");
-            var names = LoadedWith(program).ToList();
-            // Those the program itself names are loaded as it starts, before anything it brings.
-            var order = Names.OrderBy(name => names.Contains(name) ? 0 : 1).ToList();
-            if (!loaded) {
-                one.Remove();
+            if (!File.Exists(library) || one == null && !brings || one != null && (!one.IsThere || loaded == null)) return;
+            if (loaded == true && new FileInfo(one.At).Length == new FileInfo(library).Length) return;
+            if (one == null || loaded == false) {
+                one = one ?? new Frames(program, "");
+                if (!one.Remove()) return;     // still in use: the next end sees to it, and there are never two of it
+                var names = LoadedWith(program).ToList();
+                // Those the program itself names are loaded as it starts, before anything it brings.
+                var order = Names.OrderBy(name => names.Contains(name) ? 0 : 1).ToList();
                 order = order.Skip(order.IndexOf(one.name) + 1).ToList();
                 one.name = order.Find(name => !File.Exists(Path.Combine(Path.GetDirectoryName(program), name))) ?? "";
             }

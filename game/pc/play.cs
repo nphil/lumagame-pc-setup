@@ -238,10 +238,13 @@ class Game {
     /// Somebody ended it.
     public bool Closed { get; private set; }
     public event EventHandler Ended;
-    /// What frames.cs put beside the program of this start, if anything; the program the game's window is of, and what it was seen to have.
+    /// What frames.cs put beside the program of this start, if anything; the program the game's window is of and since when it is on the TV, and
+    /// what it was seen to have.
     protected Frames Frames { get; private set; }
     string program;
-    bool loaded;
+    int owner;
+    TimeSpan arrived;
+    bool? loaded;
     volatile bool brings;
 
     protected Game(string command) {
@@ -407,15 +410,24 @@ class Game {
         if (now != seen) Log.Say(seen = now);
         bool isIt = Fills || there && !Native.IsAside(window) && Native.Awake() - small > Small;
         if (isIt && !WasThere) IsThere(Native.OwnerOf(window));
+        if (WasThere && loaded != true && Native.Awake() - arrived < TimeSpan.FromMinutes(1)) SeeWhatItLoaded();
         return isIt;
     }
 
     void IsThere(int id) {
         WasThere = true;
+        arrived = Native.Awake();
+        owner = id;
         program = Native.ProgramAt(id);
+        if (Frames.Of(program) == null) ThreadPool.QueueUserWorkItem(delegate { brings = Frames.Brings(Folder, 10); });
+    }
+
+    /// Windows does not always say it of a program that has only just opened its window, and some load a part of themselves later: hence again for a
+    /// minute, until the library is there.
+    void SeeWhatItLoaded() {
         var its = Frames.Of(program);
-        loaded = its != null && its.IsIn(Native.Loaded(id) ?? new List<string>());
-        if (its == null) ThreadPool.QueueUserWorkItem(delegate { brings = Frames.Brings(Folder, 10); });
+        var has = its == null ? null : Native.Loaded(owner);
+        if (has != null && has.Count > 0) loaded = its.IsIn(has);
     }
 
     /// It ended before it was on the TV, with something beside it that it does not bring itself.
