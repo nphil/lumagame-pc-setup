@@ -315,6 +315,10 @@ $game = Session
 Must 'it is on the screen' (Until 30 { [Screen]::WTSGetActiveConsoleSessionId() -eq $game })
 Must "what starts in every account starts in this one too" (Until 180 { Test-Path "$noted\everybody-Game.txt" })
 Must "and what lies in everybody's Startup folder" (Until 60 { Test-Path "$noted\folder-Game.txt" })
+# Events of Windows that have a sound in this account.
+function Sounding { @(Get-Item "Registry::HKEY_USERS\$((Get-LocalUser Game).SID)\AppEvents\Schemes\Apps\*\*\.Current" | Where-Object { $_.GetValue('') }).Count }
+$loud = Sounding
+Must "Windows has sounds for $loud of its events" ($loud -gt 0)
 $hive = "Registry::HKEY_USERS\$((Get-LocalUser Game).SID)\Software\Microsoft\Windows\CurrentVersion"
 Enable-ScheduledTask 'LumaGame lock on wake' | Out-Null
 Start-ScheduledTask 'LumaGame lock on wake'
@@ -350,6 +354,7 @@ function Shell { (Get-ItemProperty "$hive\Policies\System" -ErrorAction Silently
 Must 'the account has the companion instead of a desktop' ((Shell) -eq "$env:ProgramData\LumaGame\rest.exe")
 Sign-Anew
 Must 'and no desktop comes with a sign-in' (-not (Desktop))
+Must 'no event of Windows has a sound in it, after a sign-out as before' (Until 30 { (Sounding) -eq 0 })
 $measured = @(Uses 'the light Windows')
 Must "and nothing else starts by itself$((Get-ChildItem $noted).Name | ForEach-Object { ", but $_" })" (-not (Get-ChildItem $noted))
 # The controller's Y: Windows' shortcut for the keyboard on the screen is the desktop's.
@@ -357,8 +362,11 @@ $keyboard = "[Reflection.Assembly]::LoadFile('C:\ProgramData\LumaGame\play.exe')
 As-Game-PowerShell $keyboard
 Must 'the controller opens the keyboard on the screen' (Until 20 { Get-Process osk -ErrorAction SilentlyContinue })
 Start-Sleep 3
-As-Game-PowerShell $keyboard
-Must 'and closes it' (Until 20 { -not (Get-Process osk -ErrorAction SilentlyContinue) })
+# The keyboard's window comes well after its program on a machine this slow, and until then the button cannot close it.
+Must 'and closes it' (Until 3 {
+    if (Get-Process osk -ErrorAction SilentlyContinue) { As-Game-PowerShell $keyboard; Start-Sleep 8 }
+    -not (Get-Process osk -ErrorAction SilentlyContinue)
+})
 
 Write-Host '== the one switch gives the desktop back'
 & $setup -Password $password -From $PSScriptRoot -Light off
@@ -366,6 +374,7 @@ Must 'the account has no shell of its own' (-not (Shell))
 Must 'and a desktop at once' (Until 90 { Desktop })
 Sign-Anew
 Must 'as after every sign-in from then on' (Until 90 { Desktop })
+Must "and Windows' sounds are back ($(Sounding) of $loud)" ((Sounding) -eq $loud)
 $measured += Uses 'the usual desktop'
 & $setup -Password $password -From $PSScriptRoot -Light on
 Sign-Anew

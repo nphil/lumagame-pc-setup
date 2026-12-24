@@ -34,6 +34,29 @@ static class Light {
             using (var key = Registry.Users.CreateSubKey(its.Value + @"\" + at[0]))
                 if (Off) key.DeleteValue(at[1], false); else key.SetValue(at[1], 0);
         }
+        Sounds(its);
+    }
+
+    /// Windows' own sounds are heard on the TV over the game: an e-paper display on the PC's USB that comes and goes every five minutes chimed
+    /// over it. Without them is what Windows calls the scheme ".None": no event has a sound. Each keeps its usual one beside it, which goes back.
+    static void Sounds(SecurityIdentifier its) {
+        using (var schemes = Registry.Users.CreateSubKey(its.Value + @"\AppEvents\Schemes")) {
+            // Turned off, only what was taken away here is given back: sounds chosen since stay.
+            if (Off && schemes.GetValue("") as string != ".None") return;
+            using (var apps = schemes.CreateSubKey("Apps"))
+                foreach (var app in apps.GetSubKeyNames())
+                    using (var events = apps.OpenSubKey(app))
+                        foreach (var name in events.GetSubKeyNames())
+                            using (var now = events.OpenSubKey(name + @"\.Current", true)) {
+                                if (now == null) continue;
+                                if (!Off) { if (now.GetValue("") as string != "") now.SetValue("", ""); continue; }
+                                using (var usual = events.OpenSubKey(name + @"\.Default")) {
+                                    var sound = usual == null ? null : usual.GetValue("", null, RegistryValueOptions.DoNotExpandEnvironmentNames);
+                                    if (sound != null) now.SetValue("", sound, usual.GetValueKind(""));
+                                }
+                            }
+            schemes.SetValue("", Off ? ".Default" : ".None");
+        }
     }
 
     /// Whether Windows' desktop runs in this session.

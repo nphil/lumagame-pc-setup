@@ -694,7 +694,7 @@ if ($exe) {
     # Should the companion not start where the desktop is left out, the account would stand on an empty screen. This does not depend on it.
     $rescue = @'
 $me = (Get-Process -Id $PID).SessionId
-$without = (Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Policies\System' -ErrorAction SilentlyContinue).Shell
+$without = Test-Path "$PSScriptRoot\shell.txt"   # not the policy: turned off while nobody was signed in, that goes only at the next sign-in
 Start-Sleep $(if ($without) { 60 } else { 20 })
 $mine = @(Get-Process rest, explorer -ErrorAction SilentlyContinue | Where-Object SessionId -eq $me)
 if ($mine.Name -contains 'explorer') { exit }
@@ -726,7 +726,7 @@ Start-Process "$env:SystemRoot\explorer.exe"
             "$(Get-Content "$resting\desktop.ps1" -Raw -ErrorAction SilentlyContinue)".Trim() -eq $rescue.Trim() -and
             -not ($tasks | Where-Object { -not (Registered $_) })
     } {
-        Disable-ScheduledTask 'LumaGame rest' -ErrorAction SilentlyContinue | Out-Null
+        foreach ($one in 'LumaGame rest', 'LumaGame stand back') { Disable-ScheduledTask $one -ErrorAction SilentlyContinue | Out-Null }
         Get-Process rest, play -ErrorAction SilentlyContinue | Where-Object Path -in $program, $beside | Stop-Process -Force
         Start-Sleep 1
         $said = & "$env:SystemRoot\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo /target:winexe /platform:x64 /optimize+ /r:System.Windows.Forms.dll /r:System.Drawing.dll "/out:$program" ($sources | ForEach-Object { "$env:TEMP\$_" })
