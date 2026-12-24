@@ -222,8 +222,9 @@ class Play : Form {
 class Game {
     /// Punktfunk gives a game ten seconds to close, and then ends who stands beside it.
     static readonly TimeSpan Closing = TimeSpan.FromSeconds(7);
-    /// A game that goes on has this long to show that it does.
-    static readonly TimeSpan Waking = TimeSpan.FromSeconds(15);
+    /// A game that goes on has this long to show that it does, and longer while it uses the processor: what has much to load again after the PC
+    /// slept answers nothing meanwhile.
+    static readonly TimeSpan Waking = TimeSpan.FromSeconds(15), Loads = TimeSpan.FromMinutes(1);
     /// A launcher's own window is small, and so is the one some games have while they load. One that stays this long is shown.
     static readonly TimeSpan Small = TimeSpan.FromSeconds(8);
     /// A window that comes before the game and stays this long waits for an answer.
@@ -593,10 +594,10 @@ class Game {
         var now = Native.Awake();
         if (back == TimeSpan.Zero || now - looked < TimeSpan.FromSeconds(1)) return true;
         long work = Live().ConvertAll(one => one.Worked).Sum();
-        bool works = work - worked > (now - looked).Ticks / 100 && Window != IntPtr.Zero && Native.Answers(Window);
+        bool busy = work - worked > (now - looked).Ticks / 100, works = busy && Window != IntPtr.Zero && Native.Answers(Window);
         worked = work;
         looked = now;
-        if (!works && now - back < Waking) return true;
+        if (!works && now - back < (busy ? Loads : Waking)) return true;
         back = TimeSpan.Zero;
         if (works) return true;
         Log.Say("the game did not come back");
