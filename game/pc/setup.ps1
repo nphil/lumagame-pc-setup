@@ -534,7 +534,7 @@ if ($exe) {
     $program = "$resting\rest.exe"
     $beside = "$resting\play.exe"   # a copy, which stands beside a game
     $sources = 'rest.cs', 'play.cs', 'frames.cs', 'fit.cs', 'smooth.cs', 'pad.cs', 'native.cs'
-    $tvScreen = 'Punktfunk'   # how the display adapter is called that it makes for the TV
+    $tvScreen = 'Punktfunk', '2'   # how the display adapter is called that it makes for the TV, and how many times as fast as the stream it runs that screen
     $sources | ForEach-Object { Fetch $_ "$env:TEMP\$_" }
     $its = "$env:COMPUTERNAME\$Name"
     $system = New-ScheduledTaskPrincipal -UserId 'S-1-5-18' -RunLevel Highest
@@ -565,7 +565,7 @@ if ($exe) {
     Part "while nobody uses the PC it rests with '$Name' in front and black screens" {
         (Test-Path $program) -and (Test-Path $beside) -and
             -not ($sources | Where-Object { (Get-FileHash "$resting\$_" -ErrorAction SilentlyContinue).Hash -ne (Get-FileHash "$env:TEMP\$_").Hash }) -and
-            (Get-Content "$resting\tv-screen.txt" -ErrorAction SilentlyContinue) -eq $tvScreen -and
+            "$(Get-Content "$resting\tv-screen.txt" -ErrorAction SilentlyContinue)" -eq "$tvScreen" -and
             -not ($tasks | Where-Object { -not (Registered $_) })
     } {
         Disable-ScheduledTask 'LumaGame rest' -ErrorAction SilentlyContinue | Out-Null

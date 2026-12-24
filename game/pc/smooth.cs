@@ -1,7 +1,7 @@
 // As many pictures a second as the TV takes, for any game. Lossless Scaling, which the owner has from Steam, looks at what a game has drawn and makes
 // what lies between two of its pictures: it needs nothing of the game, changes nothing in it, and begins and ends while the game runs. Kena in 4K on
-// an RTX 3080, as the TV got it on 2026-12-23: 120 a second with 2 of 1000 late, where the game alone gave 101 with 54 late, and Nvidia's frame
-// generation, put into the same game, 113 with 125 late.
+// an RTX 3080, as the TV got it on 2026-12-23: 120 a second, 72 of them the game's, and 3 of 1000 late, where the game alone gave 101 with 54 late, and
+// Nvidia's frame generation, put into the same game, 113 with 125 late.
 using System;
 using System.Collections.Generic;
 using System.Drawing;
@@ -18,12 +18,13 @@ class Smooth {
     static readonly TimeSpan Begins = TimeSpan.FromSeconds(4);
     const int Tries = 5;
     /// It reads this when it starts, and takes its own word for what is not here. What the measurement above was made with: LSFG 4, which looks for what
-    /// moves where at half the size, and one picture in reserve. It stays out of sight, and what the desk has on another monitor does not end it.
+    /// moves where at half the size (at three quarters 65 of the pictures are the game's, not 72), and none in reserve, which would come later and no
+    /// steadier. It stays out of sight, and what the desk has on another monitor does not end it.
     static readonly string settings = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), @"Lossless Scaling\Settings.xml");
     const string Written = "<?xml version=\"1.0\" encoding=\"utf-8\"?>\r\n<Settings><Hotkey>F23</Hotkey><HotkeyModifierKeys>None</HotkeyModifierKeys>" +
         "<MinimizeToTray>true</MinimizeToTray><CloseToTray>true</CloseToTray><GameProfiles><Profile><Title>Default</Title><ScalingType>Off</ScalingType>" +
         "<FrameGeneration>LSFG4</FrameGeneration><LSFG3Mode1>ADAPTIVE</LSFG3Mode1><LSFG3Target>{0}</LSFG3Target><LSFGFlowScale>50</LSFGFlowScale>" +
-        "<LSFGSize>BALANCED</LSFGSize><CaptureApi>WGC</CaptureApi><QueueTarget>1</QueueTarget><SyncMode>DEFAULT</SyncMode><HdrSupport>true</HdrSupport>" +
+        "<LSFGSize>BALANCED</LSFGSize><CaptureApi>WGC</CaptureApi><QueueTarget>0</QueueTarget><SyncMode>DEFAULT</SyncMode><HdrSupport>true</HdrSupport>" +
         "<GsyncSupport>false</GsyncSupport><DrawFps>false</DrawFps><ClipCursor>false</ClipCursor><MultiDisplayMode>true</MultiDisplayMode></Profile>" +
         "</GameProfiles></Settings>";
 
