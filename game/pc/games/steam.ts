@@ -4,10 +4,13 @@ import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { list } from "./files.ts";
 import type { Game } from "./game.ts";
+import { smooth } from "./smooth.ts";
 import type { Said, Shop } from "./store.ts";
 
 /** What Steam keeps among the games and is none. */
 const TOOLS = /^(steamworks common|steam linux runtime|steamvr|proton)/i;
+/** Lossless Scaling, which is there for the games. */
+const SMOOTH = 993090;
 /** The end of a picture's name, of those the player chose for a game in Steam. */
 const CHOSEN = { portrait: "p", hero: "_hero", logo: "_logo", header: "" } as const;
 
@@ -92,9 +95,11 @@ export async function games(steam: string, shop: Pick<Shop, "about">): Promise<G
   );
   // A folder lists its files in any order, and the TV is told of every change of the list.
   installed.sort((a, b) => a.number - b.number);
+  const maker = installed.findIndex((game) => game.number === SMOOTH);
+  const [scaling] = maker < 0 ? [] : installed.splice(maker, 1);
   const said = await shop.about(installed.map((game) => game.number));
   for (const game of installed) add(game, String(game.number), said[game.number] ?? {});
   // Steam starts these by a number of twice the length, with a mark of its own in the lower half.
   for (const game of players.flatMap(byHand)) add(game, String((BigInt(game.number) << 32n) | 0x02000000n), {});
-  return [...found.values()];
+  return smooth([...found.values()], scaling && path.join(scaling.folder, "LosslessScaling.exe"));
 }

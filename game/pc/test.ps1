@@ -526,6 +526,36 @@ Ask end
 Must 'one that is not there yet ends too, and Steam with it' (Until 20 { (Open play).Count -eq 0 -and (Open steam).Count -eq 0 })
 Start-Sleep 5
 Must 'and does not come later' ((Open rehearsal).Count -eq 0)
+
+Write-Host '== the same game as smooth as the TV'
+$scaling = 'D:\SteamLibrary\steamapps\common\Lossless Scaling'
+New-Item -ItemType Directory $scaling | Out-Null
+# Lossless Scaling's stand-in: its switch lays a window over the screen, and takes it away again.
+Set-Content "$env:TEMP\scaling.cs" @'
+using System; using System.Runtime.InteropServices; using System.Windows.Forms;
+class Scaling : Form {
+    [DllImport("user32.dll")] static extern bool RegisterHotKey(IntPtr window, int id, int with, int key);
+    bool on;
+    Scaling() { FormBorderStyle = FormBorderStyle.None; StartPosition = FormStartPosition.Manual; Bounds = Screen.PrimaryScreen.Bounds; RegisterHotKey(Handle, 1, 0, (int)Keys.F23); }
+    protected override bool ShowWithoutActivation { get { return true; } }
+    protected override CreateParams CreateParams { get { var made = base.CreateParams; made.ExStyle |= 0x08000088; return made; } }   // over everything, never in front
+    protected override void SetVisibleCore(bool visible) { base.SetVisibleCore(visible && on); }
+    protected override void WndProc(ref Message m) { if (m.Msg == 0x312) { on = !on; Visible = on; } base.WndProc(ref m); }
+    static void Main() { Application.Run(new Scaling()); }
+}
+'@
+& "$env:SystemRoot\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo /target:winexe /r:System.Windows.Forms.dll /r:System.Drawing.dll "/out:$scaling\LosslessScaling.exe" "$env:TEMP\scaling.cs"
+Set-Content 'D:\SteamLibrary\steamapps\appmanifest_993090.acf' "`"AppState`"`n{`n`"appid`" `"993090`"`n`"name`" `"Lossless Scaling`"`n`"StateFlags`" `"4`"`n`"installdir`" `"Lossless Scaling`"`n}"
+Must 'with Lossless Scaling there the game is on the list a second time' (Until 120 { @(& curl.exe -sSk -H "Authorization: Bearer $token" $at/library | ConvertFrom-Json | ForEach-Object { $_ }).id -contains 'steam:400-120' })
+To-Start 'steam:400-120'
+Ask launch
+Must 'which begins once the game fills the TV' (Until 60 { Noted 'Lossless Scaling has begun' })
+$made = ([xml](Get-Content 'C:\Users\Game\AppData\Local\Lossless Scaling\Settings.xml' -Raw)).Settings.GameProfiles.Profile
+Must "and makes what the screen takes, $($made.LSFG3Target) a second" ($made.FrameGeneration -eq 'LSFG4' -and [int]$made.LSFG3Target -gt 1)
+Start-Sleep 12
+Must 'it is left alone from then on' ((Open LosslessScaling).Count -eq 1 -and -not (Noted 'Lossless Scaling has ended'))
+Ask end
+Must 'and is gone with the game' (Until 40 { (Open rehearsal).Count -eq 0 -and (Open play).Count -eq 0 -and (Open LosslessScaling).Count -eq 0 })
 Set-Content $tv $usual
 
 Write-Host 'All so.'

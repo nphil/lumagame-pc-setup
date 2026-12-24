@@ -17,6 +17,7 @@ static class Native {
     public struct Screen {
         public Rectangle At;
         public bool Tv;
+        public string Name;
         public override string ToString() { return (Tv ? "TV " : "") + At; }
     }
 
@@ -61,10 +62,18 @@ static class Native {
         EnumDisplayMonitors(IntPtr.Zero, IntPtr.Zero, delegate(IntPtr monitor, IntPtr dc, IntPtr at, IntPtr data) {
             var one = new Monitor { Size = Marshal.SizeOf(typeof(Monitor)) };
             if (GetMonitorInfoW(monitor, ref one))
-                screens.Add(new Screen { At = Rectangle.FromLTRB(one.Left, one.Top, one.Right, one.Bottom), Tv = tv.Contains(one.Name) });
+                screens.Add(new Screen { At = Rectangle.FromLTRB(one.Left, one.Top, one.Right, one.Bottom), Tv = tv.Contains(one.Name), Name = one.Name });
             return true;
         }, IntPtr.Zero);
         return screens;
+    }
+
+    /// How many pictures a second a screen takes. 0 and 1 stand for whatever is usual with it.
+    public static int RateOf(Screen screen) {
+        var mode = new byte[220];   // DEVMODEW
+        BitConverter.GetBytes((short)mode.Length).CopyTo(mode, 68);
+        int rate = EnumDisplaySettingsW(screen.Name, -1, mode) ? BitConverter.ToInt32(mode, 184) : 0;
+        return rate > 1 ? rate : 60;
     }
 
     /// Windows opens what is started on the main screen. The streaming program makes the TV's the main one when a stream begins, but a monitor that wakes up
@@ -285,6 +294,7 @@ static class Native {
     [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr window, IntPtr after, int x, int y, int width, int height, int flags);
     [DllImport("user32.dll")] static extern bool GetLastInputInfo(ref LastInput last);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern bool EnumDisplayDevicesW(string device, int index, ref Adapter adapter, int flags);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern bool EnumDisplaySettingsW(string device, int which, [In, Out] byte[] mode);
     [DllImport("user32.dll")] static extern bool EnumDisplayMonitors(IntPtr dc, IntPtr clip, Each each, IntPtr data);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern bool GetMonitorInfoW(IntPtr monitor, ref Monitor info);
     [DllImport("user32.dll")] static extern bool EnumWindows(EachWindow each, IntPtr data);

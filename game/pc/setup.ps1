@@ -465,7 +465,11 @@ if ($exe) {
             Restart-Service PunktfunkHost
             for ($i = 0; $i -lt 60 -and -not (Answers); $i++) { Start-Sleep 1 }
         }
-        Add-Own "the games in $($folders -join ' and ') are on the list" 'own-games' $folders (@{ folder = $Games; only = @($Only) } | ConvertTo-Json -Compress)
+        # Lossless Scaling makes any game smooth (smooth.cs). Steam says where its libraries are, and this add-on may not look into them.
+        $steam = Value 'HKLM:\SOFTWARE\WOW6432Node\Valve\Steam' 'InstallPath'
+        $libraries = [regex]::Matches((Get-Content "$steam\steamapps\libraryfolders.vdf" -Raw -ErrorAction SilentlyContinue), '"path"\s+"([^"]+)"') | ForEach-Object { $_.Groups[1].Value -replace '\\\\', '\' }
+        $smooth = $libraries | ForEach-Object { "$_\steamapps\common\Lossless Scaling\LosslessScaling.exe" } | Where-Object { Test-Path -LiteralPath $_ } | Select-Object -First 1
+        Add-Own "the games in $($folders -join ' and ') are on the list" 'own-games' $folders (@{ folder = $Games; only = @($Only); smooth = "$smooth" } | ConvertTo-Json -Compress)
     }
     # An add-on asks for the folders it finds games in within seconds of its start. Reading them is what it is for; whatever else one asks
     # is left for Punktfunk's own page. Punktfunk writes such a folder as \\?\D:\Games. This ends when the list has stood still a while;
@@ -529,7 +533,7 @@ if ($exe) {
     # more to bring an account to the screen, once or twice in every start after a sleep; a start that finds it there needs none.
     $program = "$resting\rest.exe"
     $beside = "$resting\play.exe"   # a copy, which stands beside a game
-    $sources = 'rest.cs', 'play.cs', 'frames.cs', 'fit.cs', 'pad.cs', 'native.cs'
+    $sources = 'rest.cs', 'play.cs', 'frames.cs', 'fit.cs', 'smooth.cs', 'pad.cs', 'native.cs'
     $tvScreen = 'Punktfunk'   # how the display adapter is called that it makes for the TV
     $sources | ForEach-Object { Fetch $_ "$env:TEMP\$_" }
     $its = "$env:COMPUTERNAME\$Name"

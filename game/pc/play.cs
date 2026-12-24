@@ -255,7 +255,10 @@ class Game {
 
     protected Game(string command) {
         this.command = command;
-        for (start = command; Setting.IsMatch(start); start = After(start)) { }
+        for (start = command; Setting.IsMatch(start); start = After(start)) {
+            var set = Setting.Match(start).Groups;
+            if (set["name"].Value == Smooth.Setting) smooth = new Smooth(set["value"].Value);
+        }
         Folder = Path.GetDirectoryName(Program()) + "\\";
         var named = Regex.Match(command, "\"?LUMAGAME_ID=([^\" ]+)");
         id = named.Success ? named.Groups[1].Value : Program();
@@ -266,16 +269,20 @@ class Game {
     /// What the app and the TV know it by.
     protected virtual string Id { get { return id; } }
     Fit fit;
+    readonly Smooth smooth;
     readonly string id;
     string Program() { return start.Substring(0, start.Length - After(start).Length).Trim(' ', '"'); }
 
     /// `steam NUMBER KIND FOLDER` is a game of Steam's, anything else a program with its arguments.
     static Game Of(string command, string[] words) {
+        words = words.SkipWhile(word => word.StartsWith(Smooth.Setting + "=")).ToArray();
         return words[0] == "steam" ? new SteamGame(command, words) : new Game(command);
     }
 
-    /// What tells one game from another. The folder and the kind of one of Steam's can change while it is open.
+    /// What tells one game from another. That it is to be smooth is nothing it knows of, and the folder and the kind of one of Steam's can change while
+    /// it is open.
     static string NameOf(string command) {
+        if (command.TrimStart('"').StartsWith(Smooth.Setting + "=")) command = After(command);
         var steam = Regex.Match(command, "^\"?steam\"? +\"?([0-9]+)");
         return steam.Success ? "steam " + steam.Groups[1].Value : command;
     }
@@ -305,6 +312,7 @@ class Game {
             if (i == 1) one.End();    // who stands beside it goes without a word to the game
             else open.Know(one);
         }
+        Smooth.Stop();            // it may be wanted otherwise now, and with another game not at all
         if (open.known.Count == 0) return null;
         open.still = true;        // it may be: whoever stood beside it had it so when the TV was gone
         open.GoOn();
@@ -330,6 +338,7 @@ class Game {
         var tv = Native.Screens().Find(s => s.Tv);
         fit = new Fit(Id, Folder);
         if (tv.Tv) fit.Prepare(tv.At.Size);
+        if (smooth != null) smooth.Start();
         Open();
     }
 
@@ -429,6 +438,7 @@ class Game {
         if (isIt && !WasThere) IsThere(Native.OwnerOf(window));
         if (WasThere && loaded != true && Native.Awake() - arrived < TimeSpan.FromMinutes(1)) SeeWhatItLoaded();
         if (isIt && fit != null && front == window) fit.Look(Native.Awake() - arrived, tv);
+        if (Fills && smooth != null && front == window) smooth.Look(tv);
         return isIt;
     }
 
@@ -516,6 +526,7 @@ class Game {
     public virtual void Clear() {
         if (program != null && MayHaveFrames) Frames.Give(program, brings, loaded);
         if (WasThere && fit != null) fit.Learn();
+        if (smooth != null) Smooth.Stop();
     }
 
     /// How far its shop is with bringing it up to date, in percent; -1 while it does not.
@@ -529,6 +540,7 @@ class Game {
     /// The TV does not show it now.
     public void Wait() {
         if (still) return;
+        if (!quiet && smooth != null) Smooth.Stop();
         if (!quiet && StandsStill()) {
             Log.Say("the game stands still");
             still = true;

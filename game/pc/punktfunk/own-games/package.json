@@ -14,7 +14,8 @@
     "games/folder.ts",
     "games/game.ts",
     "games/icon.ts",
-    "games/known.ts"
+    "games/known.ts",
+    "games/smooth.ts"
   ],
   "dependencies": {
     "@punktfunk/host": "^0.6.0",

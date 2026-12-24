@@ -46,6 +46,15 @@ test("Steam's games on every drive, without its tools, programs, what is hidden 
   expect(found[3]!.start).toEqual(["steam", "12884901892328521728", "online", "D:\\Old games"]);
 });
 
+test("Lossless Scaling is no game, and makes every one of them smooth", async () => {
+  const note = path.join(steam, "steamapps", "appmanifest_993090.acf");
+  fs.writeFileSync(note, `"AppState"\n{\n"appid" "993090"\n"name" "Lossless Scaling"\n"installdir" "Lossless Scaling"\n}`);
+  const found = await games(steam, { about: async () => ({}) });
+  fs.rmSync(note);
+  expect(found.map((game) => game.title)).toEqual(["Alone", "Together", "Paint Shop", "Not for sale any more", "Déjà"].flatMap((title) => [title, `${title} 120 fps`]));
+  expect(found[1]!.start[0]).toBe(`LUMAGAME_SMOOTH=${path.join(steam, "steamapps", "common", "Lossless Scaling", "LosslessScaling.exe")}`);
+});
+
 const PORTAL = {
   appid: 400,
   categories: { supported_player_categoryids: [2] },
