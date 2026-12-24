@@ -4,70 +4,40 @@ on:
     branches: [try-av]
 permissions:
   contents: read
-env:
-  ZIG_VERSION: 0.16.0
-  ZIG_SHA256: 70e49664a74374b48b51e6f3fdfbf437f6395d42509050588bd49abe52ba3d00
-  ZIGBUILD_VERSION: 0.23.4
-  ZIGBUILD_SHA256: 9e3cf73485edbd45905c8aadbc0fdf869c7ddc3848f0c898229f2680db52e44b
 jobs:
-  gcc:
+  build:
     if: github.repository == 'nphil/lumagame-pc-setup'
-    runs-on: ubuntu-latest
-    timeout-minutes: 25
-    strategy:
-      fail-fast: false
-      matrix:
-        src: [today, new]
+    runs-on: windows-2025
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: lts/*
       - uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: x86_64-pc-windows-gnu
-      - name: Build three pairs of versions with mingw-w64's gcc
-        working-directory: ${{ matrix.src }}
+      - name: Build the controls
+        working-directory: ctl
+        shell: bash
         run: |
           set -eu
-          sudo apt-get update -qq && sudo apt-get install -y -qq gcc-mingw-w64-x86-64 >/dev/null
-          x86_64-w64-mingw32-gcc --version | head -1
-          # GNU's linker reads objects only: a compiled resource file is made into one on the way.
-          cat > ../res-gcc <<'L'
-          #!/bin/sh
-          for a in "$@"; do
-            shift
-            case $a in *.res) x86_64-w64-mingw32-windres -J res -O coff -i "$a" -o "$a.o"; a="$a.o" ;; esac
-            set -- "$@" "$a"
-          done
-          exec x86_64-w64-mingw32-gcc "$@"
-          L
-          chmod +x ../res-gcc
-          export CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER=$PWD/../res-gcc
-          (cd web && npm ci && npm run build)
-          for r in 1 2 3; do
-            mkdir -p ../out/r$r
-            for n in first:0 next:1; do
-              LUMAPC_VERSION=0.1.$((2500 + 10 * r + ${n#*:})) cargo build --release --locked --target x86_64-pc-windows-gnu
-              cp target/x86_64-pc-windows-gnu/release/lumapc.exe ../out/r$r/${n%:*}.exe
+          for way in api tools; do
+            for r in 1 2 3 4 5 6; do
+              mkdir -p ../out/$way-$r
+              WAY=$way BUILD=$r cargo build --release
+              cp target/release/ctl.exe ../out/$way-$r/
             done
           done
       - uses: actions/upload-artifact@v4
         with:
-          name: gcc-${{ matrix.src }}
+          name: ctl
           path: out
           retention-days: 2
   defender:
-    needs: [gcc]
-    if: "!cancelled() && github.repository == 'nphil/lumagame-pc-setup'"
+    needs: [build]
     runs-on: windows-2025
-    timeout-minutes: 30
+    timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
-        src: [today, new]
-        tool: [gcc]
-        rep: [1, 2, 3]
+        way: [api, tools]
+        rep: [1, 2, 3, 4, 5, 6]
     steps:
       - uses: actions/checkout@v4
       - name: Real-time and cloud protection on, and proven
@@ -75,8 +45,8 @@ jobs:
         run: ./av.ps1 enable
       - uses: actions/download-artifact@v4
         with:
-          name: ${{ matrix.tool }}-${{ matrix.src }}
+          name: ctl
           path: C:\build
-      - name: Write, start, set up, update
+      - name: Set it up
         shell: powershell
-        run: ./av.ps1 try C:\build\r${{ matrix.rep }}
+        run: ./ctl.ps1 C:\build\${{ matrix.way }}-${{ matrix.rep }}

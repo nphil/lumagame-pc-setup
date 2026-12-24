@@ -1,0 +1,12 @@
+[package]
+name = "ctl"
+version = "0.1.0"
+edition = "2024"
+[dependencies]
+windows-service = "0.8"
+[profile.release]
+codegen-units = 1
+lto = true
+opt-level = "s"
+strip = true
+[workspace]
