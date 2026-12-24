@@ -5,6 +5,7 @@ import { Duration, Effect, Schema } from "effect";
 import { entry } from "./entry.ts";
 import { Answers } from "./games/about.ts";
 import { games, opened } from "./games/folder.ts";
+import { FRAMES } from "./games/known.ts";
 
 const Config = Schema.Struct({
   folder: Schema.String.annotate({
@@ -35,7 +36,8 @@ const plugin = defineLibraryPlugin({
       });
     }),
   wants: (cfg) => opened(cfg.folder, cfg.only),
-  watchDirs: (cfg) => opened(cfg.folder, cfg.only),
+  // Some ways to play are there only with what lies in FRAMES.
+  watchDirs: (cfg) => [...opened(cfg.folder, cfg.only), FRAMES],
   // A game that saves into its own folder would otherwise have the folder read again every 30 s while it is played.
   minInterval: Duration.minutes(1),
 });

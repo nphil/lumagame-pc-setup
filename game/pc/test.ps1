@@ -79,10 +79,14 @@ New-Item -Force $valve | Set-ItemProperty -Name InstallPath -Value $steam
 $may = Get-Acl $valve   # every account may write there, as Steam has it
 $may.AddAccessRule([Security.AccessControl.RegistryAccessRule]::new([Security.Principal.SecurityIdentifier]'S-1-5-32-545', 'FullControl', 'ContainerInherit', 'None', 'Allow'))
 Set-Acl $valve $may
-# What games are built on, as Steam brings it: one that is older than what Windows has, and one that is newer than any.
-$brought = "$steam\steamapps\common\Steamworks Shared\_CommonRedist\vcredist\2022"
-New-Item -ItemType Directory -Force $brought | Out-Null
-Set-Content "$brought\installscript.vdf" "`"InstallScript`"`n{`n`"Run Process`"`n{`n`"x64 14.0.1.0`"`n{`n}`n`"x64 14.999.0.0`"`n{`n}`n}`n}"
+# What games are built on, as Steam brings it. Of the newest kind one that is older than what Windows has, and one that is newer than any.
+foreach ($one in @('vcredist', '2022', 'x64 14.0.1.0', 'vc_redist.x64.exe'), @('vcredist', '2022', 'x64 14.999.0.0', 'vc_redist.x64.exe'), @('vcredist', '2010', 'x86', 'vcredist_x86.exe'),
+    @('vcredist', '2005', 'x64', 'vcredist_x64.exe'), @('DirectX', 'Jun2010', 'dxsetup', 'DXSETUP.exe'), @('DotNet', '4.0', '4.0', 'Microsoft .NET Framework 4.0.cmd'), @('OpenAL', '2.0.7.0', 'oalinst', 'oalinst.exe')) {
+    $brought = "$steam\steamapps\common\Steamworks Shared\_CommonRedist\$($one[0])\$($one[1])"
+    New-Item -ItemType Directory -Force $brought | Out-Null
+    $list = "HKEY_LOCAL_MACHINE\Software\Valve\Steam\Apps\CommonRedist\$($one[0])\$($one[1])", "%INSTALLDIR%\_CommonRedist\$($one[0])\$($one[1])\$($one[3])" -replace '\\', '\\'
+    Add-Content "$brought\installscript.vdf" "`"InstallScript`"`n{`n`t`"Run Process`"`n`t{`n`t`t`"$($one[2])`"`n`t`t{`n`t`t`t`"HasRunKey`"`t`t`"$($list[0])`"`n`t`t`t`"process 1`"`t`t`"$($list[1])`"`n`t`t}`n`t}`n}"
+}
 Set-Content "$steam\steamapps\libraryfolders.vdf" ("`"libraryfolders`"`n{`n`"0`"`n{`n`"path`" `"$steam`"`n`"apps`" { }`n}`n`"1`"`n{`n`"path`" `"D:\SteamLibrary`"`n`"apps`" { `"400`" `"1`" }`n}`n}" -replace '\\', '\\')
 Set-Content 'D:\SteamLibrary\steamapps\appmanifest_400.acf' "`"AppState`"`n{`n`"appid`" `"400`"`n`"name`" `"Rehearsal`"`n`"StateFlags`" `"4`"`n`"installdir`" `"Rehearsal`"`n}"
 
@@ -439,7 +443,6 @@ Write-Host "the screen is of $card"
 Set-Content $tv $card
 # Windows' own library of that name stands in for the one the setup fetches for an RTX 20 or 30.
 $frames = "$env:ProgramData\LumaGame\frames"
-New-Item -ItemType Directory $frames | Out-Null
 Copy-Item "$env:SystemRoot\System32\version.dll" "$frames\MFGUnlocker.dll"
 Rest-Anew
 Must 'the PC runs at full speed while the TV plays' (Until 30 { (powercfg /getactivescheme) -match '8c5e7fda' })
@@ -450,7 +453,7 @@ Must 'the game runs' (Until 30 { (Open rehearsal).Count -eq 1 })
 $kind = if (Noted '"400" "single"') { 'single' } else { 'online' }   # the shop may have answered since the list was looked at
 Must 'it is on the TV and in front' (Until 30 { Noted 'the game is on the TV, in front' })
 Must 'the administrator Steam wanted was refused, and the word about it sent away' (Noted 'Windows says: ')
-Must 'Steam finds on its list what Windows has, and nothing else' ("$((Get-Item "$valve\Apps\CommonRedist\vcredist\2022").GetValueNames())" -eq 'x64 14.0.1.0')
+Must 'Steam finds on its list what Windows has, and nothing else' ((@(Get-ChildItem "$valve\Apps\CommonRedist" -Recurse | ForEach-Object { $_.GetValueNames() } | Sort-Object) -join ', ') -eq '4.0, dxsetup, x64, x64 14.0.1.0, x86')
 # What Punktfunk says of it: 'window' once it is on the screen, nothing or 'exited' when it is over. A start before that would be of one that runs.
 function State($id = 'steam:400') { "$(((& curl.exe -sSk -H "Authorization: Bearer $token" $at/status | ConvertFrom-Json).games | Where-Object app_id -eq $id).state)" }
 Must 'and only then on the screen for Punktfunk, which did not start it' (Until 20 { (State) -eq 'window' })
@@ -502,7 +505,7 @@ foreach ($way in '-120', '') {
     Must 'and ends' (Until 40 { (Open longshot-game).Count -eq 0 -and (Open play).Count -eq 0 -and (State $its) -in '', 'exited' })
 }
 Remove-Item C:\Users\Public\ask.txt, C:\Users\Public\steam.txt
-Remove-Item $frames -Recurse
+Remove-Item "$frames\*" -Recurse
 Stop-Process -Name steam -Force
 To-Start 'steam:400'
 Ask launch

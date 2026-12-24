@@ -31,8 +31,9 @@ export interface Start {
   args: string[];
 }
 const CDN = "https://cdn2.steamgriddb.com";
-/** Where setup.ps1 puts Nvidia's part of its frame generation, which Longshot does not bring (../frames.cs). */
-const STREAMLINE = "C:\\ProgramData\\LumaGame\\frames\\streamline";
+/** Where setup.ps1 puts frame generation, and Nvidia's part of it, which Longshot does not bring (../frames.cs). */
+export const FRAMES = "C:\\ProgramData\\LumaGame\\frames";
+const STREAMLINE = `${FRAMES}\\streamline`;
 
 /** What `dir` holds, when it is one of these; `null` when it is one that has nothing to start yet. */
 export function known(dir: string, streamline = STREAMLINE): Known | null | undefined {

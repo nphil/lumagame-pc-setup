@@ -274,6 +274,60 @@ Part "'$Name' has a picture, a joystick" {
     $whole.Dispose()
 }
 
+# --- LumaGame's folder ------------------------------------------------------------------------------------------------------------
+
+$resting = "$env:ProgramData\LumaGame"
+# The system runs a program from here, so only administrators may change what is in it. The list of games watches `frames` from its first start.
+Part 'LumaGame has a folder that only administrators change' { Test-Path "$resting\frames" } {
+    New-Item -ItemType Directory -Force $resting | Out-Null
+    & icacls.exe $resting /inheritance:r /grant '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F' '*S-1-5-32-545:(OI)(CI)RX' /Q | Out-Null
+    if ($LASTEXITCODE) { throw "Windows answered $LASTEXITCODE" }
+    New-Item -ItemType Directory "$resting\frames" | Out-Null
+}
+
+# --- What games are built on ------------------------------------------------------------------------------------------------------
+
+# Steam has an administrator put these in when a game wants one, and nobody in front of the TV is one: the start then stands still for good (Road
+# Redemption, 2026-12-23). They are Microsoft's last of each, so once is enough. play.exe tells Steam that they are there.
+function Both($file) { (Test-Path "$env:windir\System32\$file") -and (Test-Path "$env:windir\SysWOW64\$file") }
+function Entered($x86, $x64) { (Test-Path "HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\$x86") -and (Test-Path "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\$x64") }
+$microsoft = 'https://download.microsoft.com/download'
+$studio = 'https://download.visualstudio.microsoft.com/download/pr'
+foreach ($built in @(
+    @{ On = 'Visual C++ 2005'; There = { Entered '{710f4c1c-cc18-4c49-8cbf-51240c89a1a2}' '{ad8a2fa1-06e7-4b0d-927d-6e54b3d31028}' }; Quietly = '/q'; Files = @{
+        "$microsoft/8/B/4/8B42259F-5D70-43F4-AC2E-4B208FD8D66A/vcredist_x86.EXE" = '8648c5fc29c44b9112fe52f9a33f80e7fc42d10f3b5b42b2121542a13e44adfd'
+        "$microsoft/8/B/4/8B42259F-5D70-43F4-AC2E-4B208FD8D66A/vcredist_x64.EXE" = '4487570bd86e2e1aac29db2a1d0a91eb63361fcaac570808eb327cd4e0e2240d' } }
+    @{ On = 'Visual C++ 2008'; There = { Entered '{9BE518E6-ECC6-35A9-88E4-87755C07200F}' '{5FCE6D76-F5DC-37AB-B2B8-22AB8CEDB1D4}' }; Quietly = '/q'; Files = @{
+        "$microsoft/5/D/8/5D8C65CB-C849-4025-8E95-C3966CAFD8AE/vcredist_x86.exe" = '8742bcbf24ef328a72d2a27b693cc7071e38d3bb4b9b44dec42aa3d2c8d61d92'
+        "$microsoft/5/D/8/5D8C65CB-C849-4025-8E95-C3966CAFD8AE/vcredist_x64.exe" = 'c5e273a4a16ab4d5471e91c7477719a2f45ddadb76c7f98a38fa5074a6838654' } }
+    @{ On = 'Visual C++ 2010'; There = { Both 'msvcr100.dll' }; Quietly = '/q', '/norestart'; Files = @{
+        "$microsoft/1/6/5/165255E7-1014-4D0A-B094-B6A430A6BFFC/vcredist_x86.exe" = '99dce3c841cc6028560830f7866c9ce2928c98cf3256892ef8e6cf755147b0d8'
+        "$microsoft/1/6/5/165255E7-1014-4D0A-B094-B6A430A6BFFC/vcredist_x64.exe" = 'f3b7a76d84d23f91957aa18456a14b4e90609e4ce8194c5653384ed38dada6f3' } }
+    @{ On = 'Visual C++ 2012'; There = { Both 'msvcr110.dll' }; Quietly = '/quiet', '/norestart'; Files = @{
+        "$microsoft/1/6/B/16B06F60-3B20-4FF2-B699-5E9B7962F9AE/VSU_4/vcredist_x86.exe" = 'b924ad8062eaf4e70437c8be50fa612162795ff0839479546ce907ffa8d6e386'
+        "$microsoft/1/6/B/16B06F60-3B20-4FF2-B699-5E9B7962F9AE/VSU_4/vcredist_x64.exe" = '681be3e5ba9fd3da02c09d7e565adfa078640ed66a0d58583efad2c1e3cc4064' } }
+    @{ On = 'Visual C++ 2013'; There = { Both 'msvcr120.dll' }; Quietly = '/quiet', '/norestart'; Files = @{
+        "$studio/10912113/5da66ddebb0ad32ebd4b922fd82e8e25/vcredist_x86.exe" = '53b605d1100ab0a88b867447bbf9274b5938125024ba01f5105a9e178a3dcdbd'
+        "$studio/10912041/cee5d6bca2ddbcd039da727bf4acb48a/vcredist_x64.exe" = 'a4bba7701e355ae29c403431f871a537897c363e215cafe706615e270984f17c' } }
+    # It unpacks itself, and its setup is inside.
+    @{ On = 'DirectX 9'; There = { (Both 'd3dx9_43.dll') -and (Both 'xinput1_3.dll') -and (Both 'XAudio2_7.dll') }; Quietly = '/Q', "/T:$env:TEMP\directx"; Files = @{
+        "$microsoft/8/4/A/84A35BF1-DAFE-4AE8-82AF-AD2AE20B6B14/directx_Jun2010_redist.exe" = '053f76dcbb28802e23341b6a787e3b0791c0fa5c8d4d011b1044172dbf89c73b' } }
+)) {
+    Part "$($built.On) is there for the games built on it" $built.There {
+        foreach ($address in $built.Files.Keys) {
+            $file = "$env:TEMP\built-on.exe"
+            Invoke-WebRequest $address -OutFile $file -UseBasicParsing
+            if ((Get-FileHash $file).Hash -ne $built.Files[$address]) { Remove-Item $file; throw 'the download is damaged; run this again' }
+            Start-Process $file -ArgumentList $built.Quietly -Wait
+            Remove-Item $file
+        }
+        if (Test-Path "$env:TEMP\directx") {
+            Start-Process "$env:TEMP\directx\DXSETUP.exe" -ArgumentList '/silent' -Wait
+            Remove-Item "$env:TEMP\directx" -Recurse
+        }
+    }
+}
+
 # --- Punktfunk --------------------------------------------------------------------------------------------------------------------
 
 if (-not (Test-Path "${env:ProgramFiles(x86)}\Steam\steam.exe")) {
@@ -473,7 +527,6 @@ if ($exe) {
 
     # While nobody uses the PC it rests, and sleeps, with the account in front and its screens black (rest.cs). Punktfunk needs 12 s or
     # more to bring an account to the screen, once or twice in every start after a sleep; a start that finds it there needs none.
-    $resting = "$env:ProgramData\LumaGame"
     $program = "$resting\rest.exe"
     $beside = "$resting\play.exe"   # a copy, which stands beside a game
     $sources = 'rest.cs', 'play.cs', 'frames.cs', 'fit.cs', 'pad.cs', 'native.cs'
@@ -511,10 +564,6 @@ if ($exe) {
             (Get-Content "$resting\tv-screen.txt" -ErrorAction SilentlyContinue) -eq $tvScreen -and
             -not ($tasks | Where-Object { -not (Registered $_) })
     } {
-        New-Item -ItemType Directory -Force $resting | Out-Null
-        # The system runs a program from here, so only administrators may change what is in it.
-        & icacls.exe $resting /inheritance:r /grant '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F' '*S-1-5-32-545:(OI)(CI)RX' /Q | Out-Null
-        if ($LASTEXITCODE) { throw "Windows answered $LASTEXITCODE" }
         Disable-ScheduledTask 'LumaGame rest' -ErrorAction SilentlyContinue | Out-Null
         Get-Process rest, play -ErrorAction SilentlyContinue | Where-Object Path -in $program, $beside | Stop-Process -Force
         Start-Sleep 1
@@ -545,7 +594,7 @@ if ($exe) {
     $library = "$resting\frames\MFGUnlocker.dll"
     $card = (Get-CimInstance Win32_VideoController).Name -match 'RTX [23]0\d\d' | Select-Object -First 1
     if ($Frames -eq 'off') {
-        Part "games are left with the frame generation Nvidia allows them" { -not (Test-Path $library) } { Remove-Item (Split-Path $library) -Recurse }
+        Part "games are left with the frame generation Nvidia allows them" { -not (Test-Path $library) } { Remove-Item "$resting\frames\*" -Recurse }
     } elseif ($card -and ($Frames -eq 'on' -or (Test-Path $library))) {
         Part "games that are played alone may use Nvidia's frame generation on this $card" { (Get-FileHash $library).Hash -eq $unlockerHash } {
             $zip = "$env:TEMP\frames.zip"
@@ -553,7 +602,6 @@ if ($exe) {
             Expand-Archive $zip "$env:TEMP\frames" -Force
             $new = Get-ChildItem "$env:TEMP\frames" -Recurse -Filter MFGUnlocker.dll | Select-Object -First 1
             if ((Get-FileHash $new.FullName).Hash -ne $unlockerHash) { throw 'the download is not the file it should be' }
-            New-Item -ItemType Directory -Force (Split-Path $library) | Out-Null
             Copy-Item $new.FullName $library
             Remove-Item $zip, "$env:TEMP\frames" -Recurse
         }

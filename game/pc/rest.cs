@@ -65,7 +65,7 @@ class Rest : Form {
     public const string Title = "LumaGame rest";
     /// What the program beside a game tells this one is on the TV: the game alone, or black with something on it. With `Updates` comes how far it
     /// is, with the two behind it the window: one that is smaller than the screen, and one the controller is the mouse for.
-    public const int Plays = 0, Nothing = 1, Soon = 2, StartsAnew = 3, Updates = 4, Small = 5, Asks = 6;
+    public const int Plays = 0, Nothing = 1, Soon = 2, StartsAnew = 3, Updates = 4, Small = 5, Asks = 6, NeedsTheDesk = 7;
     public static void Tell(int what, IntPtr more) { Native.PostMessageW(Native.FindWindowW(null, Title), 0x8000, new IntPtr(what), more); }
 
     /// A mouse on a desk that shakes reports a few of these by itself.
@@ -186,8 +186,9 @@ class Rest : Form {
             : what == Soon ? "One moment"
             : what == StartsAnew ? "The game did not come back. It is starting again."
             : what == Updates ? "Steam is updating the game: " + more + " %"
+            : what == NeedsTheDesk ? "This game has to put something in first, which needs an administrator. Start it once at the PC."
             : what == Asks ? "Left stick: pointer       A: click       B: back       Y: keyboard" : "";
-        var window = covers && what >= Small ? more : IntPtr.Zero;
+        var window = covers && (what == Small || what == Asks) ? more : IntPtr.Zero;
         if (before != window) Native.SetWindowPos(before, new IntPtr(-2), 0, 0, 0, 0, 0x4013);   // no longer above all others
         before = window;
         Cover();
