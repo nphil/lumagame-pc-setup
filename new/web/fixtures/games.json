@@ -1,0 +1,11 @@
+[
+  { "id": "own-games:thelegendofzeldaocarinaoftime-992f7518", "title": "The Legend of Zelda: Ocarina of Time", "store": "own", "engine": null, "art": { "portrait": "/api/v1/games/own-games:thelegendofzeldaocarinaoftime-992f7518/portrait", "hero": "/api/v1/games/own-games:thelegendofzeldaocarinaoftime-992f7518/hero", "logo": "/api/v1/games/own-games:thelegendofzeldaocarinaoftime-992f7518/logo" }, "last_played": 1798069300000,
+    "ways": [ { "id": "", "name": "Sharp", "line": "The game's own frames" }, { "id": "120", "name": "Smooth", "line": "120 fps" }, { "id": "rt", "name": "Maximum graphics", "line": "Ray tracing, 60 fps" } ],
+    "size": { "wanted": [3840, 2160], "drawn": [3840, 2160], "state": "right" }, "part": "longshot", "settings": [] },
+  { "id": "steam:1954200", "title": "Kena: Bridge of Spirits", "store": "steam", "engine": "Unreal", "art": { "portrait": "/api/v1/games/steam:1954200/portrait" }, "last_played": 1798068400000,
+    "ways": [ { "id": "", "name": "Sharp", "line": "The game's own frames" }, { "id": "120", "name": "Smooth", "line": "120 fps" } ],
+    "size": { "wanted": [3840, 2160], "drawn": [1280, 720], "state": "small" }, "part": null,
+    "settings": [] },
+  { "id": "steam:526870", "title": "Satisfactory", "store": "steam", "engine": "Unreal", "art": { "portrait": "/api/v1/games/steam:526870/portrait" }, "last_played": null,
+    "ways": [ { "id": "", "name": "Sharp", "line": "The game's own frames" } ], "size": { "wanted": [3840, 2160], "drawn": null, "state": "unknown" }, "part": null, "settings": [] }
+]

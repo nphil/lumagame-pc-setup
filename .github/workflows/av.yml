@@ -17,7 +17,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        src: [today]
+        src: [today, new]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -38,15 +38,17 @@ jobs:
           echo "$ZIGBUILD_SHA256  $zb.tar.xz" | sha256sum -c -
           tar -xJf $zig.tar.xz -C "$HOME/tools"; tar -xJf $zb.tar.xz -C "$HOME/tools"
           echo "$HOME/tools/$zig" >> "$GITHUB_PATH"; echo "$HOME/tools/$zb" >> "$GITHUB_PATH"
-      - name: Build twice, as two versions
+      - name: Build three pairs of versions
         working-directory: ${{ matrix.src }}
         run: |
           set -eu
           (cd web && npm ci && npm run build)
-          mkdir ../out
-          for n in first:0.1.2300 next:0.1.2301; do
-            LUMAPC_VERSION=${n#*:} cargo zigbuild --release --locked --target x86_64-pc-windows-gnu
-            cp target/x86_64-pc-windows-gnu/release/lumapc.exe ../out/${n%:*}.exe
+          for r in 1 2 3; do
+            mkdir -p ../out/r$r
+            for n in first:0 next:1; do
+              LUMAPC_VERSION=0.1.$((2400 + 10 * r + ${n#*:})) cargo zigbuild --release --locked --target x86_64-pc-windows-gnu
+              cp target/x86_64-pc-windows-gnu/release/lumapc.exe ../out/r$r/${n%:*}.exe
+            done
           done
       - uses: actions/upload-artifact@v4
         with:
@@ -60,23 +62,25 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        src: [today]
+        src: [today, new]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: lts/*
       - uses: dtolnay/rust-toolchain@stable
-      - name: Build twice, as two versions
+      - name: Build three pairs of versions
         working-directory: ${{ matrix.src }}
         shell: bash
         run: |
           set -eu
           (cd web && npm ci && npm run build)
-          mkdir ../out
-          for n in first:0.1.2300 next:0.1.2301; do
-            LUMAPC_VERSION=${n#*:} cargo build --release --locked
-            cp target/release/lumapc.exe ../out/${n%:*}.exe
+          for r in 1 2 3; do
+            mkdir -p ../out/r$r
+            for n in first:0 next:1; do
+              LUMAPC_VERSION=0.1.$((2400 + 10 * r + ${n#*:})) cargo build --release --locked
+              cp target/release/lumapc.exe ../out/r$r/${n%:*}.exe
+            done
           done
       - uses: actions/upload-artifact@v4
         with:
@@ -91,8 +95,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        src: [today]
+        src: [today, new]
         tool: [gnu, msvc]
+        rep: [1, 2, 3]
     steps:
       - uses: actions/checkout@v4
       - name: Real-time and cloud protection on, and proven
@@ -104,4 +109,4 @@ jobs:
           path: C:\build
       - name: Write, start, set up, update
         shell: powershell
-        run: ./av.ps1 try C:\build
+        run: ./av.ps1 try C:\build\r${{ matrix.rep }}

@@ -1,0 +1,8 @@
+{
+  "in": [
+    { "id": "d1", "name": "This PC", "kind": "window", "may": ["read", "change", "admin"], "since": 1798000000000, "used": 1798070400000, "me": true },
+    { "id": "d2", "name": "LumaGame TV", "kind": "tv", "may": ["read", "change"], "since": 1798000000000, "used": 1798070400000, "me": false },
+    { "id": "d3", "name": "Claude in Cody", "kind": "agent", "may": ["read", "suggest"], "since": 1798000000000, "used": 1798050000000, "me": false }
+  ],
+  "asking": [ { "id": "p9", "name": "iPhone", "code": "482 153", "until": 1798070500000 } ]
+}
