@@ -1,0 +1,49 @@
+{
+  "name": "@nphil/plugin-steam-games",
+  "version": "0.1.0",
+  "description": "Punktfunk plugin: lists the games Steam has on the PC, and starts them past Steam's own windows.",
+  "license": "MIT",
+  "type": "module",
+  "module": "./index.ts",
+  "main": "./index.ts",
+  "files": [
+    "index.ts",
+    "entry.ts",
+    "games/files.ts",
+    "games/game.ts",
+    "games/smooth.ts",
+    "games/steam.ts",
+    "games/store.ts"
+  ],
+  "dependencies": {
+    "@punktfunk/host": "^0.6.0",
+    "@punktfunk/plugin-kit": "^0.16.1",
+    "effect": "4.0.1"
+  },
+  "punktfunk": {
+    "schema": 1,
+    "id": "steam-games",
+    "network": true,
+    "reads": [
+      "C:\\ProgramData\\LumaGame"
+    ],
+    "files": [
+      "%ProgramFiles(x86)%/Steam/steamapps",
+      "%ProgramFiles(x86)%/Steam/userdata/*/config",
+      "%ProgramFiles(x86)%/Steam/userdata/*/config/cloudstorage",
+      "%ProgramFiles(x86)%/Steam/userdata/*/config/grid"
+    ],
+    "exec": {
+      "play": {
+        "exe": "C:\\ProgramData\\LumaGame\\play.exe",
+        "args": [
+          "play",
+          "{args}"
+        ],
+        "params": {
+          "args": "args"
+        }
+      }
+    }
+  }
+}
