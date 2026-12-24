@@ -1,0 +1,128 @@
+/* The one token layer. Lucent's structure (design-language skill, tokens.css) over the palette of <html data-theme>.
+   Components read these and hold no colour, radius or duration of their own. */
+:root,
+[data-theme] {
+  --lu-canvas: var(--pal-canvas);
+  --lu-sheet: var(--pal-sheet);
+  --lu-scrim: var(--pal-scrim);
+  --lu-glass: var(--pal-glass);
+  --lu-glass-raised: var(--pal-glass-raised);
+  --lu-edge: var(--pal-edge);
+  --lu-edge-raised: var(--pal-edge-raised);
+  --lu-ink: var(--pal-ink);
+  /* Small and coloured words must still read on every palette: several of the 42 are too faint on a raised surface. */
+  --lu-ink-2: color-mix(in srgb, var(--pal-ink) 88%, var(--pal-canvas));
+  --lu-ink-3: var(--pal-ink-3);
+  --lu-track-off: var(--pal-track-off);
+  --lu-accent: var(--pal-accent);
+  --lu-accent-fill: var(--pal-accent-fill);
+  --lu-accent-fill-ink: var(--pal-accent-fill-ink);
+  --lu-accent-text: color-mix(in srgb, var(--pal-accent-text) 90%, var(--pal-ink));
+  --lu-positive: var(--pal-positive-text);
+  --lu-warning: var(--pal-warning-text);
+  --lu-danger: color-mix(in srgb, var(--pal-danger-text) 68%, var(--pal-ink));
+
+  --lu-line: color-mix(in srgb, var(--pal-ink) 7%, transparent);
+  --lu-hover-wash: color-mix(in srgb, var(--pal-ink) 4%, transparent);
+  --lu-press-wash: color-mix(in srgb, var(--pal-ink) 9%, transparent);
+  --lu-well: color-mix(in srgb, var(--pal-ink) 7%, transparent);
+  --lu-raised: color-mix(in srgb, var(--pal-ink) 12%, transparent);
+  --lu-hot: color-mix(in srgb, var(--pal-accent) 7%, transparent);
+  --lu-glow-accent: color-mix(in srgb, var(--pal-accent) 18%, transparent);
+  --lu-glow-positive: color-mix(in srgb, var(--pal-positive) 9%, transparent);
+}
+
+:root {
+  --lu-radius-sheet: 28px;
+  --lu-radius-card: 22px;
+  --lu-radius-row: 16px;
+  --lu-radius-control: 14px;
+  --lu-radius-pill: 999px;
+
+  --lu-space-1: 0.25rem;
+  --lu-space-2: 0.5rem;
+  --lu-space-3: 0.75rem;
+  --lu-space-4: 1rem;
+  --lu-space-5: 1.25rem;
+  --lu-space-6: 1.5rem;
+  --lu-space-7: 2rem;
+  --lu-space-8: 2.5rem;
+  --lu-inset-card: clamp(1rem, 3.4cqi, 1.5rem);
+  --lu-target: 3rem;
+
+  --lu-font: Manrope, system-ui, sans-serif;
+  --lu-type-display: clamp(2rem, 3.6cqi, 3.25rem);
+  --lu-type-display-long: clamp(1.75rem, 2.6cqi, 2.375rem);
+  --lu-type-figure: clamp(2.25rem, 4cqi, 3.5rem);
+  --lu-type-code: clamp(2rem, 17cqi, 6rem);
+  --lu-type-title: 1.1875rem;
+  --lu-type-lead: 1.25rem;
+  --lu-type-body: 1.0625rem;
+  --lu-type-label: 1rem;
+  --lu-type-caption: 0.875rem;
+
+  --lu-motion-press: 90ms;
+  --lu-motion-label: 120ms;
+  --lu-motion-focus: 150ms;
+  --lu-motion-card: 180ms;
+  --lu-motion-layer: 220ms;
+  --lu-motion-spring: 260ms;
+  --lu-ease: cubic-bezier(0.33, 1, 0.68, 1);
+  --lu-ease-press: cubic-bezier(0.2, 0, 0, 1);
+  --lu-spin: 900ms;
+  --lu-pulse: 1400ms;
+
+  --lu-shadow-rest: 0 18px 50px rgb(0 0 0 / 0.34);
+  --lu-shadow-raised: 0 6px 18px rgb(0 0 0 / 0.26);
+  --lu-shadow-go: 0 14px 34px color-mix(in srgb, var(--pal-accent) 26%, transparent);
+  --lu-shadow-card: 0 30px 60px rgb(0 0 0 / 0.35);
+  /* Words and logos over a game's art. Art is art in every palette: shaded dark, never washed out. */
+  --lu-art-shade: linear-gradient(180deg, transparent 30%, rgb(0 0 0 / 0.66) 100%);
+  --lu-art-ink: #fff;
+
+  /* The graphics card is a thing, not a theme: its own colours, cool titanium as in the approved picture. */
+  --card-silver-1: #dfe0e8;
+  --card-silver-2: #9b9ca9;
+  --card-silver-3: #62636e;
+  --card-silver-4: #c5c6d0;
+  --card-gap: #16161a;
+  --card-plate-1: #44444e;
+  --card-plate-2: #27272e;
+  --card-plate-3: #17171c;
+  --card-top-plate: #4e4f5a;
+  --card-bay: #0c0c0f;
+  --card-fin: #73747f;
+  --card-blade-1: #2a2a31;
+  --card-blade-2: #0a0a0c;
+  --card-rim: #b3b5bf;
+  --card-hub-1: #484850;
+  --card-hub-2: #1d1d22;
+  --card-gold: #e1cd7c;
+  --card-board: #595a63;
+  --card-metal: #a6a8b2;
+  --card-letters: #d2d4de;
+  --card-warm: #ff9a5a;
+  --card-hot: #ff5a47;
+}
+
+[data-scheme='light'] {
+  color-scheme: light;
+  --lu-shadow-rest: 0 24px 60px rgb(0 0 0 / 0.14);
+  --lu-shadow-raised: 0 8px 20px rgb(0 0 0 / 0.14);
+  --lu-shadow-card: 0 30px 56px rgb(40 30 20 / 0.28);
+}
+
+[data-scheme='dark'] {
+  color-scheme: dark;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --lu-motion-press: 0ms;
+    --lu-motion-label: 100ms;
+    --lu-motion-focus: 0ms;
+    --lu-motion-card: 0ms;
+    --lu-motion-layer: 100ms;
+    --lu-motion-spring: 0ms;
+  }
+}

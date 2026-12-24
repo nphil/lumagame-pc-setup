@@ -1,0 +1,81 @@
+import { short } from './format.ts';
+import type { Link } from './events.ts';
+import type { Now, Part, State } from './types.ts';
+
+export type Action =
+  | { do: 'update'; label: string; ids: string[] }
+  | { do: 'tab'; label: string; tab: 'updates' }
+  | { do: 'devices'; label: string }
+  | { do: 'retry'; label: string };
+
+export type Headline = {
+  kind: 'loading' | 'offline' | 'asleep' | 'playing' | 'asking' | 'updates' | 'well';
+  title: string;
+  sub: string;
+  action: Action | null;
+};
+
+const COUNT = ['No', 'One', 'Two', 'Three', 'Four', 'Five', 'Six', 'Seven', 'Eight', 'Nine'];
+
+export const updatable = (parts: Part[] | null): Part[] => (parts ?? []).filter((p) => p.state === 'update' && p.can.includes('update'));
+
+/** The one thing that matters now, and the one button that does it. */
+export function headline(state: State, link: Link, mayUpdate = true): Headline {
+  const now: Now | null = state.now;
+  if (link === 'offline')
+    return { kind: 'offline', title: 'No answer from your PC', sub: 'It may be asleep or switched off.', action: { do: 'retry', label: 'Try again' } };
+  if (!now) return { kind: 'loading', title: 'Asking your PC', sub: 'One moment.', action: null };
+  if (!now.pc.awake) return { kind: 'asleep', title: 'Your PC is asleep', sub: 'Nothing runs until it wakes.', action: null };
+
+  if (now.playing) {
+    const way = state.games?.find((g) => g.id === now.playing!.game)?.ways.find((w) => w.id === now.playing!.way)?.name;
+    return { kind: 'playing', title: now.playing.title, sub: `${way ? `${way} on` : 'Playing on'} ${now.playing.on}`, action: null };
+  }
+
+  const asking = state.devices?.asking[0];
+  if (asking)
+    return {
+      kind: 'asking',
+      title: `${asking.name} asks to be let in`,
+      sub: 'Compare its code before you allow it.',
+      action: { do: 'devices', label: 'Show the code' },
+    };
+
+  const updates = updatable(state.parts);
+  if (updates.length) {
+    const careful = updates.some((p) => p.kind === 'driver' || p.kind === 'firmware');
+    const one = updates.length === 1;
+    const title = one ? 'One update is ready' : `${COUNT[updates.length] ?? updates.length} updates are ready`;
+    const sub = one ? 'Everything else runs as it should.' : updates.map(short).join(', ');
+    // A driver or firmware is never installed as part of a bundle: each waits for its own tap.
+    const action: Action | null = !mayUpdate
+      ? null
+      : one
+        ? { do: 'update', label: `Update ${short(updates[0])}`, ids: [updates[0].id] }
+        : careful
+          ? { do: 'tab', label: 'See the updates', tab: 'updates' }
+          : { do: 'update', label: 'Update all', ids: updates.map((p) => p.id) };
+    return { kind: 'updates', title, sub, action };
+  }
+
+  if (!state.parts) return { kind: 'loading', title: 'Asking your PC', sub: 'One moment.', action: null };
+  return { kind: 'well', title: 'All is well', sub: 'Everything is up to date.', action: null };
+}
+
+export type Fact = { icon: 'thermometer' | 'gauge' | 'tv' | 'memory' | 'zap'; value: string; label: string };
+
+/** Up to three readings under the headline; only what was measured. */
+export function facts(now: Now | null): Fact[] {
+  if (!now) return [];
+  const out: Fact[] = [];
+  const { card, stream, game } = now;
+  if (card?.celsius != null) out.push({ icon: 'thermometer', value: `${Math.round(card.celsius)}°`, label: 'Graphics card temperature' });
+  const fps = game?.fps ?? stream?.fps;
+  if (fps != null) out.push({ icon: 'gauge', value: `${Math.round(fps)} fps`, label: 'Pictures a second' });
+  else if (card) out.push({ icon: 'gauge', value: `${card.busy} %`, label: 'Graphics card in use' });
+  if (stream)
+    out.push({ icon: 'tv', value: `${stream.width >= 3840 ? '4K' : `${stream.height}p`}${stream.hdr ? ' HDR' : ''}`, label: 'Picture sent to the TV' });
+  else if (now.memory.total_mb)
+    out.push({ icon: 'memory', value: `${Math.round(now.memory.used_mb / 1024)} of ${Math.round(now.memory.total_mb / 1024)} GB`, label: 'Memory in use' });
+  return out;
+}

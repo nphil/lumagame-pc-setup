@@ -1,0 +1,4 @@
+[
+  { "id": "i1", "at": 1798050000000, "by": "Claude", "title": "DLSS 5 for Zelda", "text": "Looks better, and halves your frames on an RTX 3080.", "gain": "Better picture", "cost": "About 30 fps instead of 60", "advice": "wait", "source": "https://github.com/dashdogy/MFG-Unlocker", "part": "frames", "state": "open", "change": null },
+  { "id": "i2", "at": 1798050000000, "by": "Claude", "title": "Kena in full 4K", "text": "It starts in 720p on the TV. Its settings file can say 4K before each start.", "gain": "Sharp instead of blurred", "cost": "Nothing", "advice": "do", "source": null, "part": null, "state": "open", "change": { "game": "steam:1954200", "recipe": true } }
+]
