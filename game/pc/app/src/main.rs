@@ -17,6 +17,7 @@ mod mcp;
 mod page;
 mod parts;
 mod sample;
+mod shelf;
 mod store;
 mod types;
 mod versions;

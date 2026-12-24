@@ -13,6 +13,7 @@ use tokio::sync::mpsc;
 use crate::app::{App, Fail, NewIdea, json as to_json};
 use crate::auth::{self, COOKIE, Poll, Refusal, Scope, allows};
 use crate::helper::ArtKind;
+use crate::shelf::Action;
 use crate::store::now_ms;
 use crate::{mcp, page};
 
@@ -131,19 +132,48 @@ pub fn tv_caller(app: &App, request: &Request<Vec<u8>>, certificate: &str) -> Op
     app.paired(certificate).then(|| Caller { id: String::new(), may: vec![Scope::Read], by: "TV".into() })
 }
 
-/// The TV's port answers `GET /api/v1/now` and nothing else.
+/// The TV's port answers what `/now` shows and the shelf: looking, and the jobs on a game. Nothing else.
 pub fn handle_tv(app: &App, request: &Request<Vec<u8>>, caller: Option<Caller>) -> Reply {
     let answer = || {
         if !auth::host_is_ours(header(request, "host").unwrap_or(""), &app.names()) {
             return Err(Fail(403, "This PC does not answer to that name.".into()));
         }
-        if !matches!(*request.method(), Method::GET | Method::HEAD) || request.uri().path() != "/api/v1/now" {
-            return Err(Fail(404, "There is nothing here.".into()));
+        let get = matches!(*request.method(), Method::GET | Method::HEAD);
+        let parts: Vec<&str> = request.uri().path().split('/').skip(1).collect();
+        let paired = || {
+            let caller = caller.as_ref().ok_or_else(|| Fail(401, "This TV is not paired with the PC.".into()))?;
+            caller.need(Scope::Read).map(|()| caller)
+        };
+        match parts.as_slice() {
+            ["api", "v1", "now"] if get => {
+                paired()?;
+                Ok(Reply::json(200, to_json(&app.now())))
+            }
+            ["api", "v1", "shelf"] if get => {
+                paired()?;
+                Ok(Reply::json(200, to_json(&app.shelf()?)))
+            }
+            ["api", "v1", "shelf", id, action] if *request.method() == Method::POST => tend(app, request, &paired()?.by, id, action),
+            _ => Err(Fail(404, "There is nothing here.".into())),
         }
-        caller.ok_or_else(|| Fail(401, "This TV is not paired with the PC.".into()))?.need(Scope::Read)?;
-        Ok(Reply::json(200, to_json(&app.now())))
     };
     secured(answer().unwrap_or_else(Reply::from))
+}
+
+/// What a job on a game is asked with.
+#[derive(Deserialize, Default)]
+#[serde(deny_unknown_fields)]
+struct Asked {
+    seen: Option<String>,
+    drive: Option<String>,
+}
+
+fn tend(app: &App, request: &Request<Vec<u8>>, by: &str, id: &str, action: &str) -> Result<Reply, Fail> {
+    let action = Action::word(action).ok_or_else(|| Fail(404, "That cannot be done with a game.".into()))?;
+    let id = decode(id).ok_or_else(|| Fail(404, "There is no such game.".into()))?;
+    let asked: Asked = read_or_default(request)?;
+    let shelf = app.tend(by, &id, action, asked.seen.as_deref(), asked.drive)?;
+    Ok(Reply::json(202, to_json(&shelf)))
 }
 
 fn read<T: DeserializeOwned>(request: &Request<Vec<u8>>) -> Result<T, Fail> {
@@ -296,6 +326,14 @@ fn api(app: &App, request: &Request<Vec<u8>>, path: &[&str], caller: Option<Call
             caller.need(Scope::Change)?;
             app.part_action(&caller.by, id, action)?;
             ok(to_json(&app.parts()))
+        }
+        ["shelf"] if get => {
+            caller.need(Scope::Read)?;
+            ok(to_json(&app.shelf()?))
+        }
+        ["shelf", id, action] if post => {
+            caller.need(Scope::Change)?;
+            tend(app, request, &caller.by, id, action)
         }
         ["games"] if get => {
             caller.need(Scope::Read)?;

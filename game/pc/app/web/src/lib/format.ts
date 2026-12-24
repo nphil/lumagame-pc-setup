@@ -23,6 +23,13 @@ export function resolution([width, height]: [number, number]): string {
   return width >= 3840 && height >= 2160 ? '4K' : `${height}p`;
 }
 
+/** As Windows counts: "82 GB", "4.2 GB", "640 MB". */
+export function bytes(n: number): string {
+  const gb = n / 2 ** 30;
+  if (gb >= 10) return `${Math.round(gb)} GB`;
+  return gb >= 1 ? `${gb.toFixed(1)} GB` : `${Math.round(n / 2 ** 20)} MB`;
+}
+
 export function mayWords(may: May[]): string {
   if (may.includes('admin')) return 'Everything, lets devices in';
   if (may.includes('change')) return 'Sees and changes';

@@ -1,6 +1,7 @@
 //! The part with the system's rights: a closed list of jobs, each checking its values. It is asked for over a
 //! pipe that takes a job's name and values, never a command, a path or an address.
 
+pub mod games;
 #[cfg(any(windows, test))]
 pub mod loopback;
 mod punktfunk;
@@ -21,6 +22,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::auth::{self, CODE_LIVES, FirstCode};
+use crate::shelf::{Action, Drive};
 use crate::store::{self, log};
 use crate::types::Millis;
 pub use punktfunk::{LibGame, StreamState};
@@ -65,6 +67,10 @@ pub enum Job {
     Updates {},
     /// The finished updates up to this one are in the list of changes.
     UpdatesSeen { upto: u64 },
+    /// What the PC keeps on its drives, and what Steam is at.
+    Shelf {},
+    /// Has Steam fetch, update, check or remove a game, or stop at it; `drive` is where a new one goes.
+    Tend { game: String, action: Action, drive: Option<String>, by: String },
 }
 
 /// Which of the helper's two pipes a request came in on.
@@ -96,12 +102,14 @@ impl Job {
             Job::UndoUpdate { .. } => "undo-update",
             Job::Updates {} => "updates",
             Job::UpdatesSeen { .. } => "updates-seen",
+            Job::Shelf {} => "shelf",
+            Job::Tend { .. } => "tend",
         }
     }
 
     /// Reads are asked every second while somebody looks; only what changes something is worth a line.
     fn changes(&self) -> bool {
-        matches!(self, Job::ShaderStore { on: Some(_) } | Job::Frames { on: Some(_) } | Job::Code {} | Job::Update { .. } | Job::UndoUpdate { .. })
+        matches!(self, Job::ShaderStore { on: Some(_) } | Job::Frames { on: Some(_) } | Job::Code {} | Job::Update { .. } | Job::UndoUpdate { .. } | Job::Tend { .. })
     }
 }
 
@@ -139,6 +147,12 @@ pub trait System: Send + Sync + 'static {
     fn keep_awake(&self) -> Box<dyn Any>;
     /// Whether `play.exe` runs a game, or Zelda runs without it.
     fn playing(&self) -> bool;
+    /// The folder Steam is installed in.
+    fn steam(&self) -> Option<PathBuf>;
+    /// Whether Steam runs, and in whose session.
+    fn steam_client(&self) -> Client;
+    /// The drive a folder is on, with its room.
+    fn volume(&self, folder: &Path) -> Option<Drive>;
     /// Takes the one file `member` out of a zip into the folder `into`.
     fn unzip(&self, zip: &Path, member: &str, into: &Path) -> Result<(), String>;
     /// The account games are played in, while it is signed in.
@@ -163,6 +177,19 @@ pub trait Player {
     /// Runs a program there, without a window and at a priority below the usual, and hands each line it says to
     /// `line`. Returns its exit code.
     fn run(&self, program: &Path, args: &[String], env: &[(String, String)], line: &mut dyn FnMut(&str)) -> io::Result<u32>;
+    /// Starts a program there and leaves it running.
+    fn start(&self, program: &Path, args: &[String]) -> io::Result<()>;
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[cfg_attr(not(windows), allow(dead_code))] // only Windows has sessions to find one in
+pub enum Client {
+    #[default]
+    Closed,
+    /// In the session of the account games are played in.
+    Open,
+    /// In another account's, which is left alone.
+    Elsewhere,
 }
 
 /// Punktfunk's list of games as last read.
@@ -173,6 +200,7 @@ pub struct Jobs<S: System> {
     /// One job at a time on the library and the files.
     one: Arc<Mutex<Library>>,
     updates: Arc<update::Updates>,
+    games: Arc<games::Games>,
 }
 
 fn game_id_ok(id: &str) -> bool {
@@ -182,7 +210,28 @@ fn game_id_ok(id: &str) -> bool {
 impl<S: System> Jobs<S> {
     pub fn new(system: S) -> Jobs<S> {
         let updates = Arc::new(update::Updates::open(&system));
-        Jobs { system: Arc::new(system), one: Arc::new(Mutex::new(None)), updates }
+        Jobs { system: Arc::new(system), one: Arc::new(Mutex::new(None)), updates, games: Arc::default() }
+    }
+
+    /// Looks every half minute whether a game has ended, to have Steam finish its updates before the PC sleeps.
+    #[cfg_attr(not(windows), allow(dead_code))] // the Windows service's alone
+    pub fn watch_play(&self) {
+        let (games, system) = (self.games.clone(), self.system.clone());
+        std::thread::spawn(move || {
+            let mut seen = games::AfterPlay::default();
+            loop {
+                std::thread::sleep(Duration::from_secs(30));
+                if games.after_play(&*system, &mut seen) {
+                    games.run(system.clone());
+                }
+            }
+        });
+    }
+
+    fn shelf(&self) -> Result<Value, String> {
+        // Punktfunk not answering leaves what Steam says.
+        let entries = self.titles(&mut self.hold(), false).map(punktfunk::entries).unwrap_or_default();
+        to_value(&self.games.shelf(&*self.system, &entries))
     }
 
     fn update_run(&self) -> update::Run {
@@ -232,6 +281,12 @@ impl<S: System> Jobs<S> {
             Job::UpdatesSeen { upto } => {
                 self.updates.seen(*upto);
                 Ok(Value::Null)
+            }
+            Job::Shelf {} => self.shelf(),
+            Job::Tend { game, action, drive, by } => {
+                self.games.tend(&*self.system, game, *action, drive.as_deref(), by)?;
+                self.games.run(self.system.clone());
+                self.shelf()
             }
             Job::Library {} => {
                 let mut library = self.hold();
@@ -465,6 +520,18 @@ pub(crate) mod tests {
         }
         fn free_space(&self, _: &Path) -> Option<u64> {
             *self.stage.free.lock().unwrap()
+        }
+        fn steam(&self) -> Option<PathBuf> {
+            self.stage.steam.lock().unwrap().clone()
+        }
+        fn steam_client(&self) -> Client {
+            *self.stage.client.lock().unwrap()
+        }
+        /// What lies under a folder `D` is on a drive with more room than the rest.
+        fn volume(&self, folder: &Path) -> Option<Drive> {
+            let under = folder.strip_prefix(self.dir.path()).ok()?;
+            let id = if under.starts_with("D") { "D" } else { "C" };
+            Some(Drive { id: id.into(), free: if id == "D" { 500 << 30 } else { 60 << 30 }, size: 900 << 30, ..Drive::default() })
         }
         fn keep_awake(&self) -> Box<dyn Any> {
             // Where an update begins: whoever sits down now does so while its download comes.

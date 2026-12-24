@@ -193,6 +193,29 @@ pub(super) fn newest_built(versions: &Path) -> Option<PathBuf> {
         .map(|(_, version)| version)
 }
 
+/// A game of the library as the shelf needs it.
+pub struct Entry {
+    pub id: String,
+    pub title: String,
+    /// The program a game of the owner's own is started by.
+    pub program: Option<PathBuf>,
+    /// The folder of Longshot's launcher, when it is started from one of its versions.
+    pub launcher: Option<PathBuf>,
+}
+
+pub(super) fn entries(titles: &[Title]) -> Vec<Entry> {
+    titles
+        .iter()
+        .filter(|t| t.is_game() && base_of(titles, &t.id).is_none())
+        .map(|t| {
+            let words = t.words();
+            let program = (words.first() != Some(&"steam")).then(|| words.iter().find(|w| !w.contains('=')).map(PathBuf::from)).flatten();
+            let launcher = program.as_deref().filter(|p| is_longshot(p)).and_then(versions_of).and_then(Path::parent).map(Path::to_path_buf);
+            Entry { id: t.id.clone(), title: t.title.clone(), program, launcher }
+        })
+        .collect()
+}
+
 pub(super) fn library(system: &dyn System) -> Result<Vec<Title>, String> {
     let body = system.punktfunk("/api/v1/library", ANSWER)?;
     serde_json::from_slice(&body).map_err(|_| "Punktfunk's list of games cannot be read.".to_string())

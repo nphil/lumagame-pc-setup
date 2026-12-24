@@ -1,7 +1,8 @@
 <script lang="ts">
-  import { resolution, short } from '../lib/format.ts';
+  import { call } from '../lib/api.ts';
+  import { bytes, resolution, short } from '../lib/format.ts';
   import { store } from '../lib/store.svelte.ts';
-  import type { Game } from '../lib/types.ts';
+  import type { Action, Game, Shelf } from '../lib/types.ts';
   import { stepText } from '../lib/updates.ts';
   import Button from '../ui/Button.svelte';
   import Cover from '../ui/Cover.svelte';
@@ -32,6 +33,43 @@
   }
 
   const url = (path: string | undefined) => (path && !broken[path] ? path : undefined);
+
+  let shelf = $state.raw<Shelf | null>(null);
+  // Looked at often while a job runs, so that its bar moves.
+  const working = $derived(shelf?.games.some((k) => k.job) ?? false);
+  $effect(() => {
+    const every = working ? 2000 : 15_000;
+    let timer: number | undefined;
+    let gone = false;
+    const look = async () => {
+      // One that fails keeps what was last said; the page tells of a PC that does not answer.
+      const said = await call<Shelf>('/shelf').catch(() => null);
+      if (gone) return;
+      if (said) shelf = said;
+      timer = window.setTimeout(look, every);
+    };
+    look();
+    return () => {
+      gone = true;
+      clearTimeout(timer);
+    };
+  });
+  const kept = $derived(shelf?.games.find((k) => k.id === game?.id));
+  const drives = $derived(shelf?.drives.map((d) => `${d.id}: ${bytes(d.free)} free`).join(' · '));
+
+  const WORDS: Record<Action, string> = { install: 'Install', update: 'Update', undo: 'Undo', check: 'Check', remove: 'Remove', stop: 'Stop' };
+  // Removing takes a second tap.
+  let sure = $state<string | null>(null);
+
+  async function tend(id: string, action: Action) {
+    if (action === 'remove' && sure !== id) {
+      sure = id;
+      return;
+    }
+    sure = null;
+    const answer = await store.act(`shelf:${id}`, `/shelf/${encodeURIComponent(id)}/${action}`);
+    if (answer) shelf = answer as Shelf;
+  }
 </script>
 
 {#if !games}
@@ -57,6 +95,47 @@
     </div>
 
     <p class="size {game.size.state}"><Icon name={size.icon} />{size.text}</p>
+
+    {#if kept}
+      {const key = $derived(`shelf:${kept.id}`)}
+      {const wrong = $derived(store.refused[key] ?? kept.failed)}
+      {const job = $derived(kept.job)}
+      <!-- Longshot is updated by its part below. -->
+      {const actions = $derived(game.part ? [] : kept.can)}
+      <div class="setting">
+        <span class="words">
+          <span class="name">{[kept.drive && `Drive ${kept.drive}:`, kept.bytes && bytes(kept.bytes)].filter(Boolean).join(' · ') || 'On the PC'}</span>
+          <span class={['line num', { alert: wrong }]}>
+            {#if job}
+              {job.step}{job.percent === undefined ? '' : ` · ${job.percent}%`}
+            {:else if wrong}
+              {wrong}
+            {:else if kept.newer}
+              An update waits{kept.newer.bytes ? ` · ${bytes(kept.newer.bytes)}` : ''}
+            {:else if actions.length && shelf?.busy}
+              {shelf.busy}
+            {:else}
+              Up to date
+            {/if}
+          </span>
+          {#if job?.percent !== undefined}
+            <progress max="100" value={job.percent}></progress>
+          {/if}
+        </span>
+        {#if store.mayChange && actions.length}
+          <span class="actions">
+            {#each actions as action (action)}
+              <Button
+                tone={action === 'update' ? 'soft' : action === 'remove' && sure === kept.id ? 'danger' : 'quiet'}
+                text={action === 'remove' && sure === kept.id ? 'Remove?' : WORDS[action]}
+                busy={key in store.busy}
+                onclick={() => tend(kept.id, action)}
+              />
+            {/each}
+          </span>
+        {/if}
+      </div>
+    {/if}
 
     {#if game.ways.length > 1}
       <ul class="ways" aria-label="Ways to play">
@@ -88,6 +167,7 @@
   </article>
 
   <h3>Your games</h3>
+  {#if drives}<p class="drives num">{drives}</p>{/if}
   <ul>
     {#each games as g (g.id)}
       <li>
@@ -235,11 +315,28 @@
     color: var(--lu-danger);
   }
 
+  .actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--lu-space-2);
+  }
+
+  progress {
+    width: 100%;
+    accent-color: var(--lu-ink);
+  }
+
+  .drives {
+    padding: 0 var(--lu-inset-card) var(--lu-space-3);
+    color: var(--lu-ink-2);
+    font-size: var(--lu-type-label);
+  }
+
   h3 {
     padding: var(--lu-space-6) var(--lu-inset-card) var(--lu-space-3);
   }
 
-  h3 + ul {
+  h3 ~ ul {
     display: grid;
     grid-template-columns: repeat(auto-fill, minmax(min(100%, 7rem), 1fr));
     gap: var(--lu-space-4) var(--lu-space-3);
@@ -247,7 +344,7 @@
     list-style: none;
   }
 
-  h3 + ul button {
+  h3 ~ ul button {
     display: grid;
     gap: var(--lu-space-2);
     width: 100%;
@@ -267,18 +364,18 @@
       box-shadow var(--lu-motion-focus) var(--lu-ease);
   }
 
-  h3 + ul button[aria-pressed='true'] {
+  h3 ~ ul button[aria-pressed='true'] {
     color: var(--lu-ink);
   }
 
-  h3 + ul button[aria-pressed='true'] .cover {
+  h3 ~ ul button[aria-pressed='true'] .cover {
     border-color: var(--lu-edge-raised);
     box-shadow: var(--lu-shadow-raised);
     transform: translateY(-3px);
   }
 
   @media (hover: hover) {
-    h3 + ul button:hover .cover {
+    h3 ~ ul button:hover .cover {
       transform: translateY(-3px);
     }
   }

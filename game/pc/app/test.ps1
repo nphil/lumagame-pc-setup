@@ -515,6 +515,39 @@ Must 'which is a change of its own, and the update has no Undo any more' (Until 
 Must 'nothing of the download is left' (-not (Test-Path "$helper\update"))
 [IO.File]::WriteAllText("$work\status.json", $played)
 
+Write-Host "== the PC's games =="
+# A made-up Steam with one game whose update waits. Nobody is signed in as Game here, so what Steam would be told is
+# refused; the program's own tests carry it out.
+$steam = "$work\Steam"
+$registered = 'HKLM:\SOFTWARE\WOW6432Node\Valve\Steam'
+Must 'no Steam is registered here' (-not (Test-Path $registered))
+New-Item -ItemType Directory -Force "$steam\steamapps\common\Portal" | Out-Null
+[IO.File]::WriteAllText("$steam\steam.exe", '')
+$manifest = "$steam\steamapps\appmanifest_400.acf"
+[IO.File]::WriteAllText($manifest, '"AppState" { "appid" "400" "name" "Portal" "installdir" "Portal" "StateFlags" "6" "SizeOnDisk" "1000000" "BytesToDownload" "5000" }')
+New-Item -Force $registered | Out-Null
+New-ItemProperty $registered -Name InstallPath -Value $steam | Out-Null
+$said = (Get-FileHash $manifest).Hash
+$got = Ask '/api/v1/shelf' $tv -port 47701 -tool $fileCurl
+Must "the paired TV reads the shelf ($($got.Status) $($got.Text))" ($got.Status -eq 200)
+$portal = @($got.Json.games | Where-Object id -eq 'steam:400')
+Must 'it has the game with its size, its drive and the update that waits' ($portal.Count -eq 1 -and $portal[0].title -eq 'Portal' -and $portal[0].bytes -eq 1000000 -and
+    $portal[0].drive -eq 'C' -and $portal[0].newer.bytes -eq 5000 -and $portal[0].can -contains 'update')
+Must 'and the drive with its room' (@($got.Json.drives | Where-Object { $_.id -eq 'C' -and $_.free -gt 0 -and $_.takes }).Count -eq 1)
+foreach ($why in 'Not while somebody plays.', 'Sign in as Game on the PC first.') {
+    foreach ($action in 'update', 'remove') {
+        $got = Ask "/api/v1/shelf/steam%3A400/$action" @($tv + '-X', 'POST') -port 47701 -tool $fileCurl
+        Must "$action is refused: $why ($($got.Status) $($got.Text))" ($got.Status -eq 409 -and $got.Json.error -eq $why)
+    }
+    Nobody-Plays
+}
+Must 'and nothing of the game is touched' ((Get-FileHash $manifest).Hash -eq $said -and (Test-Path "$steam\steamapps\common\Portal"))
+Must 'the window reads the shelf too' ((Ask '/api/v1/shelf' $window).Status -eq 200)
+Must 'an agent that may only read changes nothing' ((Ask '/api/v1/shelf/steam%3A400/check' @($agent + '-X', 'POST')).Status -eq 403)
+Remove-Item $registered -Recurse
+Remove-Item $steam -Recurse
+[IO.File]::WriteAllText("$work\status.json", $played)
+
 Write-Host '== 7: restarts =='
 $devices = DeviceIds $window
 $changes = ChangeIds $window
