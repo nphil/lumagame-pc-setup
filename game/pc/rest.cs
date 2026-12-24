@@ -94,7 +94,7 @@ class Rest : Form {
     IntPtr before;
     /// Whether this account was signed in to without Windows' desktop.
     readonly bool shell = Light.IsShell();
-    /// The offer of the desktop, and for how many seconds the TV has had this account with no game beside it.
+    /// The offer of the desktop, and how many looks in a row found the TV with this account and no game beside it.
     Desk desk;
     int alone;
     EventWaitHandle tvPlays;
@@ -188,10 +188,14 @@ class Rest : Form {
     /// Without a desktop there is nothing to use after a sign-in by hand, nor on a TV that was given the desktop: that is an entry of its list
     /// which starts nothing, so no game's program stands beside it.
     void OfferDesktop() {
-        int session = Process.GetCurrentProcess().SessionId;
         bool desktop = Light.HasDesktop;
-        alone = use == Use.Playing && !desktop && !Array.Exists(Process.GetProcessesByName("play"), p => p.SessionId == session) ? alone + 1 : 0;
-        bool wanted = !desktop && (use == Use.ByHand || alone > 10);
+        // To look through the programs costs, and mostly a game runs: every 5 s, and every second only while the offer stands.
+        if (use != Use.Playing || desktop) alone = 0;
+        else if (desk != null || seconds % 5 == 0) {
+            int session = Process.GetCurrentProcess().SessionId;
+            alone = Array.Exists(Process.GetProcessesByName("play"), p => p.SessionId == session) ? 0 : alone + 1;
+        }
+        bool wanted = !desktop && (use == Use.ByHand || alone > 2);
         if (wanted && desk == null) {
             var screens = Native.Screens();
             int on = screens.FindIndex(s => s.Tv == (use == Use.Playing));

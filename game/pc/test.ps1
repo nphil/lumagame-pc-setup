@@ -558,6 +558,13 @@ function Stands-Back { (Others).PriorityClass -eq 'Idle' -and [Screen]::Efficien
 function As-Before { (Others).PriorityClass -eq $before -and -not [Screen]::Efficiency((Others).Id) -and -not (Test-Path "$env:ProgramData\LumaGame\aside.txt") }
 Must 'the other account stands back' (Until 40 { Stands-Back })
 Must "this one's programs do not" ((Resting)[0].PriorityClass -eq 'Normal')
+# A TV that was given the desktop has this account with no game.
+function Offered {
+    Remove-Item C:\Users\Public\offer.txt -ErrorAction SilentlyContinue
+    As-Game-PowerShell "Add-Type -Namespace L -Name W -MemberDefinition '[DllImport(`"user32.dll`", CharSet = CharSet.Unicode)] public static extern IntPtr FindWindow(string c, string n);'; Set-Content C:\Users\Public\offer.txt ([L.W]::FindWindow([NullString]::Value, 'LumaGame desktop'))"
+    (Until 20 { Test-Path C:\Users\Public\offer.txt }) -and "$(Get-Content C:\Users\Public\offer.txt)" -notin '', '0'
+}
+Must 'with no game, the TV is offered the desktop' (Until 6 { Offered })
 To-Start 'steam:400'
 Ask launch
 Must 'Steam is asked for it, without its own window' (Until 30 { (Get-Content C:\Users\Public\steam.txt -ErrorAction SilentlyContinue) -eq '-silent -applaunch 400' })
