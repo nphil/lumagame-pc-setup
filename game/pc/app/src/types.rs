@@ -101,7 +101,7 @@ pub struct Part {
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 pub struct Progress {
-    /// "Downloading", "Checking", "Building" or "Putting it in".
+    /// "Downloading", "Building" or "Putting it in".
     pub step: String,
     pub percent: Option<u8>,
 }

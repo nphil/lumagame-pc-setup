@@ -176,9 +176,6 @@ impl System for FakeSystem {
     fn free_space(&self, _: &Path) -> Option<u64> {
         None
     }
-    fn scan(&self, _: &Path) -> Result<(), String> {
-        Ok(())
-    }
     fn keep_awake(&self) -> Box<dyn Any> {
         Box::new(())
     }

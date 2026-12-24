@@ -580,6 +580,68 @@ Must 'at an address with a code' ($app.Count -eq 1)
 Must "with the PC's own profile and certificate key" ((@($lines | Where-Object { $_ -eq "--user-data-dir=$env:LOCALAPPDATA\LumaGame\window" }).Count -eq 1) -and (@($lines | Where-Object { $_ -match '^--ignore-certificate-errors-spki-list=[A-Za-z0-9+/]{43}=$' }).Count -eq 1))
 Must 'and the code lets in' ((Ask "/first/$($app[0] -replace '^.*/first/', '')").Status -eq 303)
 
+# As a virus scanner takes a program away: stopped, its services removed and its file deleted.
+$take = {
+    param($installed)
+    foreach ($service in 'LumaGamePC', 'LumaGamePCHelper') { sc.exe stop $service | Out-Null; sc.exe delete $service | Out-Null }
+    for ($tick = 0; $tick -lt 60 -and (Test-Path $installed); $tick++) { Start-Sleep -Milliseconds 500; Remove-Item $installed -Force -ErrorAction SilentlyContinue }
+}
+function ServiceProcess { (Get-CimInstance Win32_Service -Filter "Name='LumaGamePC'").ProcessId }
+
+Write-Host '== 11: an update that is taken away within its first minute =='
+$update = "$helper\update"
+New-Item -ItemType Directory -Force $update | Out-Null
+Copy-Item $installed "$update\now.exe" -Force
+Copy-Item $Exe "$update\next.exe" -Force
+Remove-Item "$update\done", "$update\back" -ErrorAction SilentlyContinue
+$before = ServiceProcess
+$put = Start-Process "$update\now.exe" 'put' -PassThru -WindowStyle Hidden
+$null = $put.Handle   # without it, Windows PowerShell has no exit code to give
+Must 'the new one is set up and runs' (Until 90 { -not (Get-Process next -ErrorAction SilentlyContinue) -and (ServiceProcess) -notin 0, $before -and (Up) })
+& $take $installed
+Must 'put ends with 0' ($put.WaitForExit(180000) -and $put.ExitCode -eq 0)
+Must 'the one before runs again' ((Test-Path $installed) -and (Up))
+Must 'and says that the new one was taken away' ((Get-Content "$update\back" -Raw) -match 'took the new version away' -and -not (Test-Path "$update\done"))
+
+Write-Host '== 12: setup.ps1 says when Defender takes it =='
+# The script's own part for this program, with what it says things with.
+$script = "$PSScriptRoot\..\setup.ps1"
+$ast = [Management.Automation.Language.Parser]::ParseFile($script, [ref]$null, [ref]$null)
+foreach ($function in $ast.FindAll({ param($node) $node -is [Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -in 'Say', 'Part' }, $false)) { Invoke-Expression $function.Extent.Text }
+$section = [regex]::Match((Get-Content $script -Raw), '(?s)# --- LumaGame on the PC.*?(?=# --- What is left)').Value
+$From = "$work\from\pc"
+New-Item -ItemType Directory -Force "$work\from\pc-app" | Out-Null
+Copy-Item $Exe "$work\from\pc-app\lumapc.exe"
+ConvertTo-Json @{ version = 'rehearsal'; commit = 'rehearsal'; sha256 = (Get-FileHash $Exe).Hash } | Set-Content "$work\from\pc-app\lumapc.json"
+$Check = $false
+function SetUpByScript { $script:wrong = @(); $script:taken = $false; & { Invoke-Expression $section } 6>&1 | Out-String }
+
+$null = Run $Exe @('remove') 180
+$said = SetUpByScript
+Write-Host $said
+Must 'it installs it, with its entry in the Start menu' (-not $script:wrong -and (Up) -and (Test-Path $menu))
+
+$null = Run $Exe @('remove') 180
+Remove-Item $menu -ErrorAction SilentlyContinue
+# Defender's answers are made up: nothing here is a thing it would take.
+function Get-MpThreatDetection { [pscustomobject]@{ ThreatID = 1; LastThreatStatusChangeTime = Get-Date; Resources = @("file:_$installed") } }
+function Get-MpThreat { [pscustomobject]@{ ThreatName = 'Trojan:Win32/Rehearsal' } }
+$taking = Start-Job -ArgumentList $installed, $take.ToString() {
+    param($installed, $take)
+    # Once the setup the script started, from the folder for passing files, has ended with both services up.
+    while (-not (Test-Path $installed) -or @(Get-Service LumaGamePC, LumaGamePCHelper -ErrorAction SilentlyContinue | Where-Object Status -eq 'Running').Count -ne 2 -or
+        (Get-Process lumapc -ErrorAction SilentlyContinue | Where-Object Path -like '*\Temp\lumapc.exe')) { Start-Sleep 1 }
+    & ([scriptblock]::Create($take)) $installed
+}
+$said = SetUpByScript
+Write-Host $said
+Remove-Item function:Get-MpThreatDetection, function:Get-MpThreat
+Must 'the job took it' ((Wait-Job $taking -Timeout 60).State -eq 'Completed')
+Must "one sentence names what Defender said" ($script:wrong.Count -eq 1 -and $said -match 'Windows Defender took it away as Trojan:Win32/Rehearsal')
+Must 'and no rest of it stays' (-not (Get-Service LumaGamePC, LumaGamePCHelper -ErrorAction SilentlyContinue) -and -not (Test-Path (Split-Path $installed)) -and
+    -not (Test-Path $menu) -and -not (Get-NetFirewallRule -DisplayName 'LumaGame PC*' -ErrorAction SilentlyContinue))
+Must 'what it knows about the PC stays' (Test-Path "$pc\cert.pem")
+
 Stop-Process -Id $standin.Id -Force
 Write-Host 'All of it is so.'
 exit 0

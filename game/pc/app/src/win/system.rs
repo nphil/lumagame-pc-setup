@@ -18,7 +18,6 @@ use super::player::SignedIn;
 use super::{nvapi, sys};
 use crate::helper::update::net;
 use crate::helper::{Player, System, loopback};
-use crate::store::log;
 
 /// The account games are played in (docs/lumagame/pc-setup.md).
 const PLAYER: &str = "Game";
@@ -122,30 +121,6 @@ impl System for WinSystem {
         let mut free = 0;
         // SAFETY: the path is NUL-terminated; only the first number is asked for.
         (unsafe { GetDiskFreeSpaceExW(folder.as_ptr(), &mut free, null_mut(), null_mut()) } != 0).then_some(free)
-    }
-
-    fn scan(&self, file: &Path) -> Result<(), String> {
-        let defender = windows_folder("ProgramFiles", r"C:\Program Files").join(r"Windows Defender\MpCmdRun.exe");
-        if !defender.is_file() {
-            return Ok(());
-        }
-        let out = Command::new(defender)
-            .args(["-Scan", "-ScanType", "3", "-File"])
-            .arg(file)
-            .arg("-DisableRemediation")
-            .creation_flags(CREATE_NO_WINDOW)
-            .output()
-            .map_err(|e| format!("Windows Defender did not start: {e}."))?;
-        if out.status.success() {
-            return Ok(());
-        }
-        let said = String::from_utf8_lossy(&out.stdout);
-        // Where Defender is switched off, the scan itself fails and there is nothing to go by.
-        if said.contains("Failed with hr") && !said.contains("Threat") && !said.contains("found ") {
-            log(&format!("Windows Defender could not look at the download: {}", said.trim()));
-            return Ok(());
-        }
-        Err("Windows Defender did not pass the download.".into())
     }
 
     fn keep_awake(&self) -> Box<dyn Any> {

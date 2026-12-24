@@ -379,8 +379,6 @@ fn update(run: &Run, part: &dyn Updatable, offer: &Offer) -> Result<Done, String
     }
     let download = folder.join("download");
     fetch(run, offer, &download)?;
-    run.step("Checking", None);
-    run.system.scan(&download)?;
     run.unplayed()?;
     part.put(run, offer, &download)
 }

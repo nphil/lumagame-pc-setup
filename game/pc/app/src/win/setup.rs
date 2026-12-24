@@ -135,7 +135,7 @@ fn runs(service: &str) -> bool {
 /// Whether both services run and the helper answers, and still do a while later: a program that ends soon after
 /// its start would pass one look.
 fn up() -> bool {
-    let both = || runs(SERVICE) && runs(HELPER) && pipe::ask(SERVICE_PIPE, &Job::Updates {}).is_ok();
+    let both = || installed().is_file() && runs(SERVICE) && runs(HELPER) && pipe::ask(SERVICE_PIPE, &Job::Updates {}).is_ok();
     let until = Instant::now() + Duration::from_secs(30);
     while !both() {
         if Instant::now() > until {
@@ -143,22 +143,38 @@ fn up() -> bool {
         }
         std::thread::sleep(Duration::from_millis(500));
     }
-    std::thread::sleep(Duration::from_secs(10));
-    both()
+    // What a scanner distrusts it takes away soon after it first ran, so a start alone is not enough.
+    let until = Instant::now() + Duration::from_secs(60);
+    while Instant::now() < until {
+        std::thread::sleep(Duration::from_secs(2));
+        if !both() {
+            return false;
+        }
+    }
+    true
 }
 
 /// Run by the helper from `update\now.exe`, a copy of the program in use: the new one, `next.exe` beside it, sets
-/// itself up, which stops the helper. Should it not come up, this one is set up again. What is left beside it,
-/// `done` or `back`, tells the helper that runs then how it went (helper/update/lumagame.rs).
+/// itself up, which stops the helper. Should it not come up, or not stay for a minute, this one is set up again.
+/// What is left beside it, `done` or `back`, tells the helper that runs then how it went (helper/update/lumagame.rs).
 pub fn put() -> Result<(), String> {
     need_admin()?;
     let now = std::env::current_exe().map_err(|e| e.to_string())?;
     let folder = now.parent().ok_or("This program has no folder.")?;
     let tried = Command::new(folder.join("next.exe")).arg("setup").creation_flags(CREATE_NO_WINDOW).status();
-    let good = tried.is_ok_and(|s| s.success()) && up();
+    let good = tried.as_ref().is_ok_and(|s| s.success()) && up();
+    // Taken away rather than broken: the program is gone from where it was set up, or could not even be run.
+    let taken = !good && (tried.is_err() || !installed().is_file());
     let again = if good { Ok(()) } else { setup("localhost", &[]) };
-    let word = folder.join(if good { "done" } else { "back" });
-    std::fs::write(&word, "").map_err(|e| format!("{} could not be written: {e}", word.display()))?;
+    let (word, why) = if good {
+        ("done", "")
+    } else if taken {
+        ("back", "Windows took the new version away, so the one before is back. Protection history in Windows Security says why.")
+    } else {
+        ("back", "")
+    };
+    let word = folder.join(word);
+    std::fs::write(&word, why).map_err(|e| format!("{} could not be written: {e}", word.display()))?;
     again
 }
 
