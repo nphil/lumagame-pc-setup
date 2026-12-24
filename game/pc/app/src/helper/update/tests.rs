@@ -83,6 +83,9 @@ fn sha(bytes: &[u8]) -> String {
 const FRAMES: &str = "https://github.com/dashdogy/MFG-Unlocker/releases/download/v1.9.0/MFGUnlocker-v1.9.0.zip";
 const LONGSHOT: &str = "https://git.magicbean.dev/MagicBeanDev/Longshot/releases/download/v4.3.1/longshot-builder-v4.3.1-windows-x64";
 
+const PROFILE: &str = "longshot/profiles/default";
+const SAVE: &str = "saves/save/me/slot_00/progress.sav";
+
 /// A program for Windows as far as its header goes: a console one.
 fn program() -> Vec<u8> {
     let mut bytes = vec![0u8; 256];
@@ -104,7 +107,10 @@ fn pc(before: impl FnOnce(&TestSystem)) -> Pc {
     build_in(&old, &["dlss"]);
     fs::write(old.join("Longshot.exe"), "old").unwrap();
     fs::write(old.join("version.json"), r#"{"id":"v4.3.0","version":"4.3.0"}"#).unwrap();
-    let words = ["LONGSHOT_CACHE=/c", &old.join("Longshot.exe").to_string_lossy(), "--profile", "/p/default"].map(|w| json!({ "name": "args", "value": w }));
+    let profile = root.join(PROFILE);
+    fs::create_dir_all(profile.join("saves/save/me/slot_00")).unwrap();
+    fs::write(profile.join(SAVE), "the forest").unwrap();
+    let words = ["LONGSHOT_CACHE=/c", &old.join("Longshot.exe").to_string_lossy(), "--profile", &profile.to_string_lossy()].map(|w| json!({ "name": "args", "value": w }));
     let library = json!([{ "id": "custom:z", "store": "own", "title": "Zelda", "art": {}, "launch": { "kind": "exec", "value": "play", "args": words } }]);
     system.answers.insert("/api/v1/library", library.to_string().into_bytes());
 
@@ -267,10 +273,16 @@ fn longshot_is_built_beside_the_old_one_and_undo_sets_it_aside() {
     let version: Value = serde_json::from_slice(&fs::read(new.join("version.json")).unwrap()).unwrap();
     assert_eq!(version, json!({ "id": "v4.3.1", "version": "4.3.1" }));
     assert_eq!(status.kept["longshot"], "4.3.0");
+    // The saves are copied before either version plays what the other wrote, and stay as they are themselves.
+    let save = pc.root.join(PROFILE).join(SAVE);
+    let copy = |name: &str| fs::read_to_string(pc.root.join("longshot/save-backups").join(name).join("me/slot_00/progress.sav")).unwrap();
+    assert_eq!(copy("before-v4.3.1"), "the forest");
+    fs::write(&save, "the lake").unwrap();
 
     pc.run("longshot", None);
     pc.idle();
     assert_eq!(names(), [".v4.3.1", "v4.3.0"]);
+    assert_eq!((copy("before-undo-of-v4.3.1").as_str(), fs::read_to_string(&save).unwrap().as_str()), ("the lake", "the lake"));
     // What Undo set aside and lacks something of it is made anew.
     fs::remove_file(versions.join(".v4.3.1/builds/default/longshot_build.json")).unwrap();
     lock(&pc.stage.args).clear();
@@ -278,6 +290,25 @@ fn longshot_is_built_beside_the_old_one_and_undo_sets_it_aside() {
     pc.idle();
     assert!(!lock(&pc.stage.args).is_empty());
     assert_eq!(names(), ["v4.3.0", "v4.3.1"]);
+    assert_eq!((copy("before-v4.3.1").as_str(), copy("before-v4.3.1-2").as_str()), ("the forest", "the lake"));
+}
+
+#[test]
+fn without_a_copy_of_the_saves_no_version_is_swapped() {
+    let pc = pc(|_| {});
+    let (versions, backups) = (pc.root.join("longshot/versions"), pc.root.join("longshot/save-backups"));
+    fs::write(&backups, "in the way").unwrap();
+    assert!(pc.run("longshot", Some("4.3.1")).failed["longshot"].starts_with("Your saves could not be backed up"));
+    pc.idle();
+    assert_eq!(fs::read_dir(&versions).unwrap().count(), 1);
+
+    fs::remove_file(&backups).unwrap();
+    pc.run("longshot", Some("4.3.1"));
+    fs::remove_dir_all(&backups).unwrap();
+    fs::write(&backups, "in the way").unwrap();
+    assert!(pc.run("longshot", None).failed["longshot"].starts_with("Your saves could not be backed up"));
+    pc.idle();
+    assert!(versions.join("v4.3.1").is_dir());
 }
 
 #[test]
@@ -330,7 +361,6 @@ fn a_build_that_fails_or_lacks_an_upscaler_leaves_no_trace() {
 
 #[test]
 fn a_build_gets_the_upscalers_of_the_one_in_use_and_their_licences() {
-    let plain = ["build", "--profile", "/p/default", "--output", "recomplauncher", "--compile-shaders", "most"];
     let cases: [(&[&str], &[&str]); 3] = [
         (&["dlss"], &["--upscaler", "dlss", "--accept-licenses", "nvidia"]),
         // A name this program does not know is not handed on, and the build that lacks it is not taken over.
@@ -342,6 +372,8 @@ fn a_build_gets_the_upscalers_of_the_one_in_use_and_their_licences() {
         build_in(&pc.root.join("longshot/versions/v4.3.0"), had);
         *lock(&pc.stage.upscalers) = had.iter().copied().filter(|u| *u != "new").collect();
         let failed = pc.run("longshot", Some("4.3.1")).failed;
+        let profile = pc.root.join(PROFILE).to_string_lossy().into_owned();
+        let plain = ["build", "--profile", &profile, "--output", "recomplauncher", "--compile-shaders", "most"];
         assert_eq!(*lock(&pc.stage.args), [&plain[..], more].concat());
         assert_eq!(failed.contains_key("longshot"), had.contains(&"new"), "{failed:?}");
     }

@@ -139,7 +139,7 @@ pub trait System: Send + Sync + 'static {
     fn scan(&self, file: &Path) -> Result<(), String>;
     /// Keeps the PC from going to sleep until what is returned is dropped.
     fn keep_awake(&self) -> Box<dyn Any>;
-    /// Whether `play.exe` runs a game.
+    /// Whether `play.exe` runs a game, or Zelda runs without it.
     fn playing(&self) -> bool;
     /// Takes the one file `member` out of a zip into the folder `into`.
     fn unzip(&self, zip: &Path, member: &str, into: &Path) -> Result<(), String>;

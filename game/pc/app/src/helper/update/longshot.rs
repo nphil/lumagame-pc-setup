@@ -144,18 +144,52 @@ fn build(run: &Run, player: &dyn Player, start: &LongshotStart, had: &[String], 
     })
 }
 
-/// Gives the built folder `made` its name, which puts it in use in place of `current`.
-fn take(run: &Run, player: &dyn Player, versions: &Path, current: PathBuf, made: &Path, new: &Path) -> Result<Done, String> {
+fn copy_all(from: &Path, into: &Path) -> io::Result<()> {
+    fs::create_dir(into)?;
+    for entry in fs::read_dir(from)? {
+        let entry = entry?;
+        let (from, into) = (entry.path(), into.join(entry.file_name()));
+        if from.is_dir() { copy_all(&from, &into)? } else { fs::copy(from, into).map(drop)? }
+    }
+    Ok(())
+}
+
+/// Copies the player's saves before another version plays them, which Longshot's guide asks for: an older one may
+/// not read what a newer one wrote. The copy lies as the launcher's own do, a folder in `save-backups` with what
+/// the save folder holds.
+fn back_up_saves(player: &dyn Player, setup: &Setup, name: &str) -> Result<(), String> {
+    let Some(saves) = setup.start.profile.as_ref().map(|profile| profile.join("saves").join("save")) else { return Ok(()) };
+    let backups = setup.versions.with_file_name("save-backups");
+    player
+        .act(&mut || {
+            if !saves.try_exists()? {
+                return Ok(());
+            }
+            fs::create_dir_all(&backups)?;
+            let (mut copy, mut n) = (backups.join(name), 1);
+            while copy.try_exists()? {
+                n += 1;
+                copy = backups.join(format!("{name}-{n}"));
+            }
+            copy_all(&saves, &copy).inspect_err(|_| drop(fs::remove_dir_all(&copy)))
+        })
+        .map_err(|e| format!("Your saves could not be backed up, so nothing was changed: {e}."))
+}
+
+/// Gives the built folder `made` the version's `name`, which puts it in use in place of the current one.
+fn take(run: &Run, player: &dyn Player, setup: &Setup, made: &Path, name: &str) -> Result<Done, String> {
+    let Setup { versions, current, .. } = setup;
     run.step("Putting it in", None);
     run.unplayed()?;
-    player.act(&mut || fs::rename(made, new)).map_err(|e| format!("The new version's folder could not be made: {e}."))?;
+    back_up_saves(player, setup, &format!("before-{name}"))?;
+    player.act(&mut || fs::rename(made, versions.join(name))).map_err(|e| format!("The new version's folder could not be made: {e}."))?;
     // The one kept until now is the one before the one before.
-    if let Some(older) = run.kept("longshot").filter(|older| *older != current && older.parent() == Some(versions))
+    if let Some(older) = run.kept("longshot").filter(|older| older != current && older.parent() == Some(versions))
         && let Err(e) = player.act(&mut || fs::remove_dir_all(&older))
     {
         log(&format!("{} stays: {e}", older.display()));
     }
-    Ok(Done::Finished(Some(current)))
+    Ok(Done::Finished(Some(current.clone())))
 }
 
 impl Updatable for Longshot {
@@ -179,36 +213,37 @@ impl Updatable for Longshot {
         Ok(version.trim_start_matches('v').to_string())
     }
     fn again(&self, run: &Run, offer: &Offer) -> Option<Result<Done, String>> {
-        let Setup { versions, current, .. } = setup(&*run.system).ok()?;
+        let setup = setup(&*run.system).ok()?;
         let name = offer.record["version"].as_str()?;
-        let aside = versions.join(format!(".{name}"));
+        let aside = setup.versions.join(format!(".{name}"));
         let (program, built) = (aside.join(PROGRAM), aside.join(BUILD));
         let game = built.join("longshot-game.exe");
         let has = upscalers(&aside);
         let whole = built.join(RECORD).is_file()
             && game.is_file()
             && run.system.file_version(&program).is_some_and(|v| v.trim_start_matches('v') == offer.version)
-            && upscalers(&current).iter().all(|u| has.contains(u));
+            && upscalers(&setup.current).iter().all(|u| has.contains(u));
         whole.then(|| {
             let player = run.system.player()?;
             // The library starts the newest build, which the one in use would be had it been built again since.
             player
                 .act(&mut || OpenOptions::new().write(true).open(&game)?.set_modified(SystemTime::now()))
                 .map_err(|e| format!("The new version's folder could not be taken back: {e}."))?;
-            take(run, &*player, &versions, current, &aside, &versions.join(name))
+            take(run, &*player, &setup, &aside, name)
         })
     }
 
     fn put(&self, run: &Run, offer: &Offer, download: &Path) -> Result<Done, String> {
-        let Setup { start, versions, current } = setup(&*run.system)?;
+        let setup = setup(&*run.system)?;
+        let Setup { start, versions, current } = &setup;
         let player = run.system.player()?;
         let name = offer.record["version"].as_str().ok_or("The maker's list names no version.")?;
-        let (new, half) = (versions.join(name), versions.join(format!(".{name}")));
-        if new.exists() {
+        let half = versions.join(format!(".{name}"));
+        if versions.join(name).exists() {
             return Err(format!("There is a folder for {name} already."));
         }
-        let room = size_of_all(&current).saturating_add(offer.size).saturating_add(PREPARED);
-        if run.system.free_space(&versions).is_some_and(|free| free < room) {
+        let room = size_of_all(current).saturating_add(offer.size).saturating_add(PREPARED);
+        if run.system.free_space(versions).is_some_and(|free| free < room) {
             return Err("There is not enough free space for the new build.".into());
         }
         windowless(download)?;
@@ -220,22 +255,22 @@ impl Updatable for Longshot {
             player
                 .act(&mut || {
                     // What an earlier try or Undo set aside goes.
-                    for entry in fs::read_dir(&versions)?.filter_map(Result::ok) {
+                    for entry in fs::read_dir(versions)?.filter_map(Result::ok) {
                         if entry.file_name().to_string_lossy().starts_with('.') && entry.path().is_dir() {
                             fs::remove_dir_all(entry.path())?;
                         }
                     }
-                    lay_out(&mut source, offer, &current, &half, name)
+                    lay_out(&mut source, offer, current, &half, name)
                 })
                 .map_err(cannot)?;
-            let had = upscalers(&current);
-            build(run, &*player, &start, &had, &half)?;
+            let had = upscalers(current);
+            build(run, &*player, start, &had, &half)?;
             let has = upscalers(&half);
             let lost: Vec<String> = had.iter().filter(|u| !has.contains(u)).map(|u| u.to_uppercase()).collect();
             if !lost.is_empty() {
                 return Err(format!("The new build came out without {}, so the old one stays.", lost.join(" and ")));
             }
-            take(run, &*player, &versions, current.clone(), &half, &new)
+            take(run, &*player, &setup, &half, name)
         })();
         if made.is_err()
             && let Err(e) = player.act(&mut || if half.exists() { fs::remove_dir_all(&half) } else { Ok(()) })
@@ -251,8 +286,10 @@ impl Updatable for Longshot {
         let newest = punktfunk::newest_built(versions).filter(|newest| newest != kept).ok_or("The version before is in use already.")?;
         let name = newest.file_name().ok_or(gone)?.to_string_lossy();
         let aside = versions.join(format!(".{name}"));
+        let setup = setup(&*run.system)?;
         let player = run.system.player()?;
         run.unplayed()?;
+        back_up_saves(&*player, &setup, &format!("before-undo-of-{name}"))?;
         player
             .act(&mut || {
                 if aside.exists() {
