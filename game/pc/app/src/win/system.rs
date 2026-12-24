@@ -166,7 +166,8 @@ impl System for WinSystem {
             entry.dwSize = size_of::<PROCESSENTRY32W>() as u32;
             let mut there = Process32FirstW(snapshot.0, &mut entry);
             while there != 0 {
-                if sys::text(entry.szExeFile.as_ptr()).eq_ignore_ascii_case("play.exe") {
+                let name = sys::text(entry.szExeFile.as_ptr());
+                if ["play.exe", "longshot-game.exe"].iter().any(|game| name.eq_ignore_ascii_case(game)) {
                     return true;
                 }
                 there = Process32NextW(snapshot.0, &mut entry);
