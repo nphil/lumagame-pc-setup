@@ -503,6 +503,14 @@ if ($exe) {
         $set.PSObject.Properties.Remove('capture_monitor')   # the older name of `screen`, which it takes from there
         Punktfunk PUT /display/settings $set | Out-Null
     }
+    # In these play.exe takes the game off the TV's screen: one whose screen goes while it draws on it can stand still for good. No longer than
+    # that, as a TV that comes back gets a new screen all the same, and only after this one is gone.
+    Part "the TV's screen stays three seconds longer than the TV looks" {
+        $is = (Punktfunk GET /display/settings).settings.keep_alive
+        $is.mode -eq 'duration' -and $is.seconds -eq 3
+    } {
+        Punktfunk PUT /display/settings @{ keep_alive = @{ mode = 'duration'; seconds = 3 } } | Out-Null
+    }
     # For up to two minutes after a start Windows has not recognized the home network and treats it as a public one, where Punktfunk's own
     # rules do not count. These let the same ports in from the home network only.
     function Doors { Get-NetFirewallRule -DisplayName 'Punktfunk TCP', 'Punktfunk UDP' -ErrorAction SilentlyContinue }

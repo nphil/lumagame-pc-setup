@@ -8,6 +8,7 @@ using System.Diagnostics;
 using System.Drawing;
 using System.IO;
 using System.Linq;
+using System.Net;
 using System.Reflection;
 using System.Text.RegularExpressions;
 using System.Threading;
@@ -30,9 +31,8 @@ class Play : Form {
     /// The TV's screen arrives first and becomes the main one a second later. The picture for the TV begins another second after that, and does not
     /// when a game changes the screen's mode meanwhile, as one does that has the screen to itself: that one waits longer.
     static readonly TimeSpan Arriving = TimeSpan.FromSeconds(2), Streams = TimeSpan.FromSeconds(4), NotComing = TimeSpan.FromSeconds(10);
-    /// When the TV goes, its screen does, and a game has to turn to another one. Halted while it does, it waited for its last picture for ever in one
-    /// of seven times (Tiny Glade, 2026-12-24). So it has this long after the last change of screens, and this long at most.
-    static readonly TimeSpan Turns = TimeSpan.FromSeconds(2), AtMost = TimeSpan.FromSeconds(6);
+    /// A game is halted this long after the last change of screens, when it has turned to the one it is on now, and this long after the TV left at most.
+    static readonly TimeSpan Turns = TimeSpan.FromSeconds(1), AtMost = TimeSpan.FromSeconds(6);
     /// To look for the game's window takes 5 ms: every second until it is there and for this long after a change of screens, when a game may
     /// move by itself, and from then on once in this time, for a launcher whose window gives way to the game's.
     static readonly TimeSpan Again = TimeSpan.FromSeconds(5);
@@ -45,8 +45,10 @@ class Play : Form {
     TimeSpan since, changed, looked;
     readonly int session = Process.GetCurrentProcess().SessionId;
     Game game;
-    /// `left`: the TV has it, or had it. A game started at the PC itself plays without one.
+    /// `tv`: it looks. `left`: the TV has it, or had it. A game started at the PC itself plays without one.
     bool tv, left, away, placed;
+    /// The TV's screen is there, which it is for three seconds longer than the TV looks (setup.ps1), and the TV has looked since it came.
+    bool screen, streamed;
     readonly Pad pad = new Pad();
     /// Never seen. The window that stands beside a game belongs to it until the TV is to see the screen.
     readonly Form holder = new Form();
@@ -68,7 +70,7 @@ class Play : Form {
     public void Beside(Game game) {
         this.game = game;
         game.Note();
-        tv = Rest.TvIsThere();
+        tv = screen = Rest.TvIsThere();
         left |= tv;
         since = changed = Native.Awake();
         Native.WTSRegisterSessionNotification(Handle, 0);
@@ -76,6 +78,7 @@ class Play : Form {
         second.Start();
         game.Ended += delegate { BeginInvoke(new Action(Look)); };
         Rest.Tell(Rest.Plays, IntPtr.Zero);
+        Host.Listen(() => screen, streams => BeginInvoke(new Action(() => Said(streams))));
     }
 
     protected override bool ShowWithoutActivation { get { return true; } }
@@ -116,11 +119,27 @@ class Play : Form {
         changed = Native.Awake();
         placed = false;
         bool now = Rest.TvIsThere();
-        if (now == tv) return;
-        Log.Say(now ? "the TV is there" : "the TV is gone");
+        if (now == screen) return;
+        screen = now;
+        streamed = false;
+        if (now != tv) TvIs(now, now ? "the TV is there" : "the TV is gone");
+    }
+
+    /// Whether anybody looks at the stream, once a second while the TV's screen is there.
+    void Said(bool streams) {
+        if (!screen) return;
+        streamed |= streams;
+        if (streams == tv || !streamed) return;
+        if (!streams) game.Leave();
+        TvIs(streams, streams ? "the TV looks again" : "the TV leaves");
+    }
+
+    void TvIs(bool now, string how) {
+        Log.Say(how);
         tv = now;
         left = true;
-        since = changed;
+        placed = false;
+        since = changed = Native.Awake();
         Stand(false);   // when it comes the game is shown first
         Alone();
         Look();
@@ -560,6 +579,15 @@ class Game {
         try { return Array.IndexOf(File.ReadAllLines(running), NameOf(command)) < 0; } catch (IOException) { return true; }
     }
 
+    /// To one of the PC's own screens, as large as it is and behind the black there. One whose screen goes while it draws on it can wait for that picture
+    /// for ever: Tiny Glade did at every fourth pause (2026-12-24).
+    public void Leave() {
+        var own = Native.Screens().FindAll(s => !s.Tv);
+        if (own.Count == 0 || HasScreen || Native.IsIconic(Window)) return;
+        var to = own.OrderByDescending(s => s.At.Width * s.At.Height).First().At;
+        Native.SetWindowPos(Window, IntPtr.Zero, to.X, to.Y, 0, 0, 0x4015);
+    }
+
     /// The TV does not show it now. It is silent at once, and stands still when `turned`, unless it may not.
     public void Wait(bool turned) {
         if (still) return;
@@ -886,6 +914,41 @@ class Running {
         With(0x800, one => Native.NtResumeProcess(one));
     }
     public void End() { With(1, one => Native.TerminateProcess(one, 1)); }
+}
+
+/// Whether anybody looks at the stream: the one thing Punktfunk tells every account of the PC, for its icon beside the clock.
+static class Host {
+    public static void Listen(Func<bool> wanted, Action<bool> tell) {
+        ServicePointManager.SecurityProtocol = SecurityProtocolType.Tls12;   // left to itself such a program speaks what Punktfunk no longer does
+        new Thread(delegate() {
+            try {
+                for (;; Thread.Sleep(1000)) {
+                    bool? streams = wanted() ? Streams() : null;
+                    if (streams.HasValue) tell(streams.Value);
+                }
+            } catch (InvalidOperationException) { }   // the game is over, and with it the window that listens
+        }) { IsBackground = true }.Start();
+    }
+
+    /// Nothing when it does not say: then the TV looks as long as its screen is there.
+    static bool? Streams() {
+        try {
+            var asked = (HttpWebRequest)WebRequest.Create(Written("mgmt-endpoint") + "/api/v1/local/summary");
+            asked.Headers["Authorization"] = "Bearer " + Written("tray-token");
+            asked.ServerCertificateValidationCallback = delegate { return true; };   // its own, on this PC
+            asked.Proxy = null;
+            asked.Timeout = 2000;
+            using (var answer = new StreamReader(asked.GetResponse().GetResponseStream())) {
+                var said = Regex.Match(answer.ReadToEnd(), "\"video_streaming\": *(true|false)").Groups[1].Value;
+                return said == "" ? (bool?)null : said == "true";
+            }
+        } catch (WebException) { return null; } catch (IOException) { return null; } catch (UnauthorizedAccessException) { return null; }
+    }
+
+    static string Written(string file) {
+        string all = File.ReadAllText(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "punktfunk", file)).Trim();
+        return all.Substring(all.IndexOf('=') + 1);
+    }
 }
 
 /// What happened to the last game and, in a second file, to the one before it: for the day a start goes wrong.
