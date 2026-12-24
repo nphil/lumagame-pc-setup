@@ -25,7 +25,7 @@ class Fit {
     static readonly Regex Settings = new Regex(@"\.(ini|cfg|conf|config|xml|json|txt|ya?ml|toml|settings|opt|prefs)$", RegexOptions.IgnoreCase);
     const int Most = 1 << 20;
     /// Folders in a profile that are no game's.
-    static readonly Regex Others = new Regex(@"\\(Temp|Packages|Microsoft|NVIDIA[^\\]*|D3DSCache|Steam|CEF|LumaGame|punktfunk|CrashDumps|CrashReportClient|npm-cache|Google|Mozilla)$", RegexOptions.IgnoreCase);
+    static readonly Regex Others = new Regex(@"\\(Temp|Packages|Microsoft|NVIDIA[^\\]*|D3DSCache|Steam|CEF|LumaGame|punktfunk|CrashDumps|CrashReportClient|npm-cache|Google|Mozilla|Lossless Scaling)$", RegexOptions.IgnoreCase);
 
     /// Where Windows keeps what the page "Compatibility" of a program's properties says, and the programs beside a game that draw no game.
     const string layers = @"HKEY_CURRENT_USER\Software\Microsoft\Windows NT\CurrentVersion\AppCompatFlags\Layers";

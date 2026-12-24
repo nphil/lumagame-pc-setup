@@ -348,6 +348,7 @@ static class Native {
     static extern bool CreateProcessW(string program, StringBuilder line, IntPtr a, IntPtr b, bool inherits, int flags, IntPtr c, string folder, byte[] how, [Out] byte[] made);
     [DllImport("kernel32.dll")] public static extern bool GetProcessTimes(IntPtr program, out long began, out long gone, out long kernel, out long user);
     [DllImport("kernel32.dll")] public static extern int WaitForSingleObject(IntPtr handle, int milliseconds);
+    [DllImport("kernel32.dll")] public static extern bool GetExitCodeProcess(IntPtr program, out uint code);
     [DllImport("kernel32.dll")] public static extern bool TerminateProcess(IntPtr program, int code);
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] static extern bool QueryFullProcessImageNameW(IntPtr program, int how, StringBuilder at, ref int length);
     [DllImport("kernel32.dll")] static extern bool K32EnumProcessModulesEx(IntPtr program, [Out] IntPtr[] parts, int size, out int needed, int which);
@@ -394,9 +395,21 @@ static class Sound {
         [PreserveSig] int GetProcessId(out int id);
     }
     [ComImport, Guid("87CE5498-68D6-44E5-9215-6DA47EF883D8"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
-    interface IVolume { void Unused1(); void Unused2(); void SetMute([MarshalAs(UnmanagedType.Bool)] bool mute, ref Guid by); }
+    interface IVolume {
+        void Unused1(); void Unused2();
+        void SetMute([MarshalAs(UnmanagedType.Bool)] bool mute, ref Guid by);
+        void GetMute([MarshalAs(UnmanagedType.Bool)] out bool mute);
+    }
 
-    public static void Mute(List<int> programs, bool mute) {
+    public static void Mute(List<int> programs, bool mute) { Set(id => programs.Contains(id) ? mute : (bool?)null); }
+
+    /// Nothing else is heard: all that plays in this account is in the TV's stream, such as the tune Windows has for a thing on the USB that comes
+    /// and goes, which counts as program 0. Windows remembers it for each program and loudspeaker, so [`All`] has to follow.
+    public static void Only(List<int> programs) { Set(id => !programs.Contains(id)); }
+
+    public static void All() { Set(id => false); }
+
+    static void Set(Func<int, bool?> silent) {
         try {
             IList speakers;
             int count, sessions, id;
@@ -415,7 +428,12 @@ static class Sound {
                     ISession one;
                     var nobody = Guid.Empty;
                     list.GetSession(j, out one);
-                    if (one.GetProcessId(out id) >= 0 && programs.Contains(id)) ((IVolume)one).SetMute(mute, ref nobody);
+                    if (one.GetProcessId(out id) < 0) continue;
+                    bool now;
+                    var its = (IVolume)one;
+                    its.GetMute(out now);
+                    var wanted = silent(id);
+                    if (wanted != null && wanted != now) its.SetMute(wanted.Value, ref nobody);
                 }
             }
         } catch (COMException) { }   // a loudspeaker went while it was looked at; the next look is a second away
