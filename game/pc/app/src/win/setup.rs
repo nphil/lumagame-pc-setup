@@ -76,6 +76,16 @@ fn folder(path: &Path) -> Result<(), String> {
     }
 }
 
+/// Whether there is such a file. A link in its place would have the system hand out what it points to.
+fn file(path: &Path) -> Result<bool, String> {
+    match std::fs::symlink_metadata(path) {
+        Ok(found) if found.file_attributes() & REPARSE_POINT != 0 || !found.is_file() => Err(format!("{} is not a plain file. Remove it first.", path.display())),
+        Ok(_) => Ok(true),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(false),
+        Err(e) => Err(format!("{} cannot be looked at: {e}", path.display())),
+    }
+}
+
 /// Makes `path` the administrators' and lets only those in `may` at it.
 fn permit(path: &Path, may: &[(&str, &str)], everything_in_it: bool) -> Result<(), String> {
     let path = path.to_string_lossy();
@@ -145,11 +155,15 @@ pub fn setup(computer: &str, names: &[String]) -> Result<(), String> {
     let (pc, helper) = (games.join("pc"), games.join("helper"));
     folder(&pc)?;
     folder(&helper)?;
+    // The certificate's key is the service's alone: an administrator has to take it before its permissions can be set again.
+    let key = pc.join("key.pem");
+    let kept = file(&key)?;
+    if kept {
+        run("takeown.exe", &["/f", &key.to_string_lossy(), "/a"])?;
+    }
     permit(&pc, &[(SYSTEM, "F"), (ADMINS, "F"), (&account, "F")], true)?;
     permit(&helper, &[(SYSTEM, "F"), (ADMINS, "F"), (&account, "RX")], true)?;
-    // The certificate's key keeps its own, narrower permission.
-    let key = pc.join("key.pem");
-    if key.exists() {
+    if kept {
         run("icacls.exe", &[&key.to_string_lossy(), "/inheritance:r", "/grant:r", &format!("{account}:F"), "/q"])?;
     }
     std::fs::write(helper.join("owner.txt"), sys::current_sid().map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
