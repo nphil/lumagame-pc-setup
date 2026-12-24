@@ -614,6 +614,7 @@ New-Item -ItemType Directory -Force "$work\from\pc-app" | Out-Null
 Copy-Item $Exe "$work\from\pc-app\lumapc.exe"
 ConvertTo-Json @{ version = 'rehearsal'; commit = 'rehearsal'; sha256 = (Get-FileHash $Exe).Hash } | Set-Content "$work\from\pc-app\lumapc.json"
 $Check = $false
+$menu = "$env:ProgramData\Microsoft\Windows\Start Menu\Programs\LumaGame.lnk"
 function SetUpByScript { $script:wrong = @(); $script:taken = $false; & { Invoke-Expression $section } 6>&1 | Out-String }
 
 $null = Run $Exe @('remove') 180
