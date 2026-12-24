@@ -12,6 +12,7 @@ function Must($what, $so) {
     foreach ($log in Get-ChildItem C:\Users\Game\AppData\Local\LumaGame\*.txt -ErrorAction SilentlyContinue) { Write-Host "-- $($log.Name)"; Get-Content $log | Write-Host }
     Get-Process -IncludeUserName -ErrorAction SilentlyContinue | Where-Object UserName -like '*\Game' | ForEach-Object { Write-Host "-- runs: $($_.Id) $($_.Name) $($_.MainWindowTitle)" }
     foreach ($key in 'Run', 'RunOnce') { foreach ($view in 'SOFTWARE', 'SOFTWARE\WOW6432Node') { $its = Get-Item "HKLM:\$view\Microsoft\Windows\CurrentVersion\$key" -ErrorAction SilentlyContinue; if ($its) { Write-Host "-- $view $key`: $($its.GetValueNames() -join ', ')" } } }
+    Write-Host "-- busy: $((Get-CimInstance Win32_PerfFormattedData_PerfProc_Process | Where-Object { $_.PercentProcessorTime -gt 3 -and $_.Name -notmatch '^(Idle|_Total)$' } | ForEach-Object { "$($_.Name) $($_.PercentProcessorTime)" }) -join ', ')"
     if ($at) { Write-Host "-- Punktfunk: $((Seen).seat | ConvertTo-Json -Compress) $((& curl.exe -sSk -H "Authorization: Bearer $token" $at/status | ConvertFrom-Json).games | ConvertTo-Json -Compress)" }
     throw "NOT SO: $what"
 }
@@ -184,6 +185,9 @@ function Steps($picture) { $to = [object[]]@($picture.PSObject.BaseObject, 3840,
 $is, $detail = Steps $fine
 Must "a picture drawn at the size of the screen is known as that ($is)" ($is -lt 12 -and $detail -ge 1)
 Must 'and black says nothing' ((Steps (New-Object Drawing.Bitmap 1026, 24, $grey32))[1] -lt 1)
+$blocks = New-Object Drawing.Bitmap 1026, 24, $grey32
+for ($x = 0; $x -lt 1026; $x += 5) { $grey = $chance.Next(256); $draw = [Drawing.Graphics]::FromImage($blocks); $draw.FillRectangle((New-Object Drawing.SolidBrush ([Drawing.Color]::FromArgb($grey, $grey, $grey))), $x, 0, 5, 24); $draw.Dispose() }
+Must 'nor does a picture that is meant to be of large blocks' ((Steps $blocks)[0] -lt 12)
 foreach ($wide in 1280, 1920, 2560, 3200) {
     $by = 3840 / $wide
     $spread = New-Object Drawing.Bitmap 1026, 24, $grey32; $draw = [Drawing.Graphics]::FromImage($spread); $draw.InterpolationMode = 'Bilinear'; $draw.PixelOffsetMode = 'Half'
@@ -250,7 +254,8 @@ if ((Get-Process -Id $PID).SessionId -eq $console) { tsdiscon $console } else { 
 Must 'Game signs in without a hand' (Until 120 { Session })
 $game = Session
 Must 'it is on the screen' (Until 30 { [Screen]::WTSGetActiveConsoleSessionId() -eq $game })
-Must "what starts in every account starts in this one too" (Until 120 { Test-Path "$noted\everybody-Game.txt" })
+# Windows holds these back until the machine has nothing to do, and what the setup put in keeps it busy for a while.
+Must "what starts in every account starts in this one too" (Until 420 { Test-Path "$noted\everybody-Game.txt" })
 Must "and what lies in everybody's Startup folder" (Until 60 { Test-Path "$noted\folder-Game.txt" })
 $hive = "Registry::HKEY_USERS\$((Get-LocalUser Game).SID)\Software\Microsoft\Windows\CurrentVersion"
 Enable-ScheduledTask 'LumaGame lock on wake' | Out-Null

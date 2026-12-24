@@ -174,7 +174,8 @@ class Fit {
         Transform(re, im);
         var found = Enumerable.Range(0, Points / 2 + 1).Select(i => Math.Sqrt(re[i] * re[i] + im[i] * im[i])).ToArray();
         double usual = found.Skip(80).OrderBy(v => v).ElementAt((found.Length - 80) / 2);
-        return found.Select(v => v / Math.Max(usual, 1e-9)).ToArray();
+        // Even blocks with nothing between them are how a game is meant to look (Loddlenaut); whoever spreads a picture calculates what lies between.
+        return usual < 0.2 ? new double[found.Length] : found.Select(v => v / usual).ToArray();
     }
 
     /// The fast Fourier transform, in place; the length is a power of two.
