@@ -1,5 +1,6 @@
 # Runs setup.ps1 on a disposable Windows Server 2025 (.github/workflows/pc-setup.yml) and lets the account for games sign in, leave the
-# screen and come back, as it does when somebody uses the PC. Never run it on a PC anybody uses.
+# screen and come back, as it does when somebody uses the PC. It also says what the account uses with the light Windows and with the
+# usual one, and has a second account signed in to see it stand back. Never run it on a PC anybody uses.
 param([switch]$BesideSunshine)
 $ErrorActionPreference = 'Stop'
 $setup = [scriptblock]::Create((Get-Content -Raw "$PSScriptRoot/setup.ps1"))   # the way `irm … | iex` runs it
@@ -20,7 +21,15 @@ function Until($seconds, [scriptblock]$so) {
     for ($i = 0; $i -lt $seconds; $i++) { if (& $so) { return $true }; Start-Sleep 1 }
     $false
 }
-function Session { (Get-Process explorer -IncludeUserName -ErrorAction SilentlyContinue | Where-Object UserName -like '*\Game' | Select-Object -First 1).SessionId }
+function Session($of = 'Game') { (Get-Process explorer, rest -IncludeUserName -ErrorAction SilentlyContinue | Where-Object UserName -like "*\$of" | Select-Object -First 1).SessionId }
+# Of the account for games. Another program of the same name stands by for the other accounts, outside any of them.
+function Resting { @(Get-Process rest -ErrorAction SilentlyContinue | Where-Object SessionId -eq $game) }
+function Desktop { @(Get-Process explorer -ErrorAction SilentlyContinue | Where-Object SessionId -eq $game) }
+function Console-Anew {
+    $console = [Screen]::WTSGetActiveConsoleSessionId()
+    Write-Host "console session $console, this job runs in session $((Get-Process -Id $PID).SessionId)"
+    if ((Get-Process -Id $PID).SessionId -eq $console) { tsdiscon $console } else { rwinsta $console }
+}
 
 Add-Type -TypeDefinition @'
 using System; using System.Runtime.InteropServices;
@@ -32,6 +41,17 @@ public static class Screen {
         IntPtr at; int bytes;
         if (!WTSQuerySessionInformationW(IntPtr.Zero, session, 25, out at, out bytes)) return -2;
         return Marshal.ReadInt32(at, 16);
+    }
+    [DllImport("kernel32.dll")] static extern IntPtr OpenProcess(int access, bool inherit, int id);
+    [DllImport("kernel32.dll")] static extern bool GetProcessInformation(IntPtr process, int what, [In, Out] int[] how, int size);
+    [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr what);
+    // Efficiency mode: ProcessPowerThrottling of PROCESS_POWER_THROTTLING_STATE, the bit for execution speed set and controlled.
+    public static bool Efficiency(int id) {
+        IntPtr process = OpenProcess(0x1000, false, id);
+        int[] how = { 1, 0, 0 };
+        bool so = GetProcessInformation(process, 4, how, 12) && (how[1] & how[2] & 1) == 1;
+        CloseHandle(process);
+        return so;
     }
 }
 '@
@@ -247,6 +267,41 @@ Write-Host "after $waited s the machine has nothing left to do"
 Write-Host '== the account signs in by itself'
 quser 2>&1 | Out-String | Write-Host
 Set-ItemProperty $winlogon ForceAutoLogon 1 -Type DWord   # Windows signs in once per start; this lets it happen again without one
+# Runs a command in the own session of an account that is signed in.
+function As-User($user, $execute, $argument, $task = "as $user") {
+    $action = @{ Execute = $execute }
+    if ($argument) { $action.Argument = $argument }
+    Register-ScheduledTask $task -Action (New-ScheduledTaskAction @action) -Principal (New-ScheduledTaskPrincipal -UserId "$env:COMPUTERNAME\$user" -LogonType Interactive) -Force | Out-Null
+    Start-ScheduledTask $task
+}
+function As-Game($execute, $argument, $task = 'as Game') { As-User Game $execute $argument $task }
+function As-Game-PowerShell($text) {
+    As-Game 'powershell.exe' "-NoProfile -WindowStyle Hidden -EncodedCommand $([Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($text)))"
+}
+
+Write-Host '== somebody else uses the PC: a second account signs in, and stays signed in'
+$word = 'Bb2 another account'
+New-LocalUser Owner -Password (ConvertTo-SecureString $word -AsPlainText -Force) | Out-Null
+Add-LocalGroupMember -SID 'S-1-5-32-545' -Member Owner
+$its = (Get-ItemProperty $winlogon).DefaultUserName, (Get-ItemProperty $winlogon).DefaultDomainName
+Set-ItemProperty $winlogon DefaultUserName Owner
+Set-ItemProperty $winlogon DefaultDomainName $env:COMPUTERNAME
+Set-ItemProperty $winlogon DefaultPassword $word
+Console-Anew
+Must 'the second account signs in' (Until 180 { Session Owner })
+$other = Session Owner
+Set-ItemProperty $winlogon ForceAutoLogon 0 -Type DWord
+Set-ItemProperty $winlogon DefaultUserName $its[0]
+Set-ItemProperty $winlogon DefaultDomainName $its[1]
+Remove-ItemProperty $winlogon DefaultPassword
+As-User Owner ping.exe '-t 127.0.0.1'
+function Others { Get-Process ping -ErrorAction SilentlyContinue | Where-Object SessionId -eq $other | Select-Object -First 1 }
+Must 'and has a program running' (Until 30 { Others })
+$before = (Others).PriorityClass
+tsdiscon $other
+Start-Sleep 5
+Set-ItemProperty $winlogon ForceAutoLogon 1 -Type DWord
+
 # What installers leave behind for every account. Each notes that it was started, and for whom.
 $noted = 'C:\Users\Public\starts'
 New-Item -ItemType Directory $noted | Out-Null
@@ -254,9 +309,7 @@ New-Item -ItemType Directory $noted | Out-Null
 Set-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Run' Rehearsal "cmd /c echo x> $noted\everybody-%USERNAME%.txt"
 Set-Content "$env:ProgramData\Microsoft\Windows\Start Menu\Programs\Startup\rehearsal.cmd" "echo x> $noted\folder-%USERNAME%.txt" -Encoding ascii
 Disable-ScheduledTask 'LumaGame lock on wake' | Out-Null   # it stops them, and the first time they are to start
-$console = [Screen]::WTSGetActiveConsoleSessionId()
-Write-Host "console session $console, this job runs in session $((Get-Process -Id $PID).SessionId)"
-if ((Get-Process -Id $PID).SessionId -eq $console) { tsdiscon $console } else { rwinsta $console }
+Console-Anew
 Must 'Game signs in without a hand' (Until 120 { Session })
 $game = Session
 Must 'it is on the screen' (Until 30 { [Screen]::WTSGetActiveConsoleSessionId() -eq $game })
@@ -269,14 +322,63 @@ Must 'the companion puts an end to that' (Until 30 { (Get-ItemProperty "$hive\Po
 if (-not (Test-Path "$hive\Run")) { New-Item "$hive\Run" | Out-Null }
 Set-ItemProperty "$hive\Run" Rehearsal "cmd /c echo x> $noted\own-%USERNAME%.txt"
 Remove-Item "$noted\*"
-logoff $game
-Must 'it signs out' (Until 60 { (Session) -ne $game })
-Must 'and in again' (Until 120 { Session })
-$game = Session
-Must 'it is on the screen' (Until 30 { [Screen]::WTSGetActiveConsoleSessionId() -eq $game })
-Must 'with the program that keeps the screens black' (Until 90 { (Get-Process rest -ErrorAction SilentlyContinue).SessionId -eq $game })
-Start-Sleep 45   # Windows takes its time with the others, 10 s and more
+function Sign-Anew {
+    logoff $script:game
+    Must 'it signs out' (Until 60 { (Session) -ne $script:game })
+    Must 'and in again' (Until 120 { Session })
+    $script:game = Session
+    Must 'it is on the screen' (Until 30 { [Screen]::WTSGetActiveConsoleSessionId() -eq $script:game })
+    Must 'with the program that keeps the screens black' (Until 90 { Resting })
+}
+# What the account for games runs a while after a sign-in: everything in its session, and what runs in its name outside.
+function Uses($with) {
+    Start-Sleep 90
+    $mine = @(Get-Process -IncludeUserName -ErrorAction SilentlyContinue | Where-Object { $_.SessionId -eq $game -or $_.UserName -like '*\Game' })
+    $private = @{}
+    Get-CimInstance Win32_PerfRawData_PerfProc_Process | ForEach-Object { $private[[int]$_.IDProcess] = $_.WorkingSetPrivate }
+    $row = [pscustomobject]@{
+        with = $with; programs = $mine.Count
+        committedMB = [int](($mine | Measure-Object PrivateMemorySize64 -Sum).Sum / 1MB)
+        privateMB = [int](($mine | ForEach-Object { $private[$_.Id] } | Measure-Object -Sum).Sum / 1MB)
+        workingMB = [int](($mine | Measure-Object WorkingSet64 -Sum).Sum / 1MB)
+        machineMB = [int]((Get-CimInstance Win32_PerfRawData_PerfOS_Memory).CommittedBytes / 1MB)
+    }
+    Write-Host "uses, $($with): $(($mine | Group-Object Name | Sort-Object Name | ForEach-Object { "$($_.Name)$(if ($_.Count -gt 1) { " x$($_.Count)" }) $([int](($_.Group | Measure-Object PrivateMemorySize64 -Sum).Sum / 1MB))" }) -join ', ')"
+    $row
+}
+function Shell { (Get-ItemProperty "$hive\Policies\System" -ErrorAction SilentlyContinue).Shell }
+Must 'the account has the companion instead of a desktop' ((Shell) -eq '"C:\ProgramData\LumaGame\rest.exe"')
+Sign-Anew
+Must 'and no desktop comes with a sign-in' (-not (Desktop))
+$measured = @(Uses 'the light Windows')
 Must "and nothing else starts by itself$((Get-ChildItem $noted).Name | ForEach-Object { ", but $_" })" (-not (Get-ChildItem $noted))
+# The controller and pad.cs press Windows with Ctrl and O for the keyboard on the screen, which Explorer is not there to hear.
+As-Game-PowerShell @'
+Add-Type -Namespace L -Name K -MemberDefinition '[DllImport("user32.dll")] public static extern void keybd_event(byte k, byte s, uint f, UIntPtr e);'
+foreach ($k in 0x5B, 0x11, 0x4F) { [L.K]::keybd_event($k, 0, 0, [UIntPtr]::Zero) }
+foreach ($k in 0x4F, 0x11, 0x5B) { [L.K]::keybd_event($k, 0, 2, [UIntPtr]::Zero) }
+'@
+Write-Host "Windows with Ctrl and O alone brings the keyboard: $(Until 10 { Get-Process osk -ErrorAction SilentlyContinue })"
+Get-Process osk -ErrorAction SilentlyContinue | Stop-Process -Force
+$was = (Resting)[0].Id
+$since = Get-Date
+Stop-Process -Id $was -Force
+Must 'should the companion end, it is back' (Until 90 { Resting | Where-Object Id -ne $was })
+Write-Host "after $([int]((Get-Date) - $since).TotalSeconds) s"
+# Windows may bring back a shell that ends at once. The checks below end it to start it their own way, so here only its task does.
+Set-ItemProperty $winlogon AutoRestartShell 0 -Type DWord
+
+Write-Host '== the one switch gives the desktop back'
+& $setup -Password $password -From $PSScriptRoot -Light off
+Must 'the account has no shell of its own' (-not (Shell))
+Must 'and a desktop at once' (Until 90 { Desktop })
+Sign-Anew
+Must 'as after every sign-in from then on' (Until 90 { Desktop })
+$measured += Uses 'the usual desktop'
+& $setup -Password $password -From $PSScriptRoot -Light on
+Sign-Anew
+Must 'and the switch takes it away again' (-not (Desktop))
+$measured | Format-Table -AutoSize | Out-String | Write-Host
 Set-ItemProperty $winlogon ForceAutoLogon 0 -Type DWord
 Must 'Punktfunk calls it ready' (Until 60 { (Seen).seat.state -eq 'ready' })
 
@@ -290,19 +392,11 @@ Must "as Game, in its own folder, with the profile, and it can read the player's
 Must 'and the graphics programs its launcher made ready' ($started.TrimEnd().EndsWith("|$tools"))
 Must 'with the settings for the TV' ($started -match '--set=\S*system/graphics:output_res=3840x2160' -and $started -match 'system/hdr:hdr=2')
 Must 'the game itself runs on the screen' (Until 30 { (Get-Process longshot-game -ErrorAction SilentlyContinue).SessionId -eq $game })
+$parent = (Get-CimInstance Win32_Process -Filter "Name='Longshot.exe'").ParentProcessId
+Must 'started by the companion, there being no desktop, and as any program is' ((Resting).Id -contains $parent -and (Get-Process longshot-game).PriorityClass -eq 'Normal')
 & curl.exe -sSk -X POST -H "Authorization: Bearer $token" -H 'Content-Type: application/json' --data-binary "@$env:TEMP\start.json" "$at/game/end"
 Must 'and ends when Punktfunk is asked to end it' (Until 40 { -not (Get-Process longshot-game -ErrorAction SilentlyContinue) })
 
-# Runs a command in the Game account's own session.
-function As-Game($execute, $argument, $task = 'as Game') {
-    $action = @{ Execute = $execute }
-    if ($argument) { $action.Argument = $argument }
-    Register-ScheduledTask $task -Action (New-ScheduledTaskAction @action) -Principal (New-ScheduledTaskPrincipal -UserId "$env:COMPUTERNAME\Game" -LogonType Interactive) -Force | Out-Null
-    Start-ScheduledTask $task
-}
-function As-Game-PowerShell($text) {
-    As-Game 'powershell.exe' "-NoProfile -WindowStyle Hidden -EncodedCommand $([Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($text)))"
-}
 $balanced = '381b4222-f694-41f0-9685-ff5bb260df2e'
 powercfg /setactive $balanced
 Write-Host '== the PC rests while nobody uses it'
@@ -342,7 +436,7 @@ function Dark-Around($what) {
 function Move-Mouse {
     As-Game-PowerShell "Add-Type -Namespace L -Name M -MemberDefinition '[DllImport(`"user32.dll`")] public static extern void mouse_event(uint f, int x, int y, uint d, UIntPtr e);'; [L.M]::mouse_event(1, 150, 0, 0, [UIntPtr]::Zero)"
 }
-if (-not (Until 60 { (Get-Process rest -ErrorAction SilentlyContinue).SessionId -eq $game })) {
+if (-not (Until 60 { Resting })) {
     Get-ScheduledTaskInfo 'LumaGame rest' | Format-List LastRunTime, LastTaskResult | Out-String | Write-Host
     Get-WinEvent -FilterHashtable @{ LogName = 'Application'; ProviderName = '.NET Runtime' } -MaxEvents 3 -ErrorAction SilentlyContinue | ForEach-Object { Write-Host $_.Message }
     throw 'NOT SO: its program runs in the account'
@@ -352,7 +446,7 @@ Write-Host 'so: its program runs in the account'
 function Rest-Anew($argument) {
     if ($argument) { Disable-ScheduledTask 'LumaGame rest' | Out-Null }   # it is due every minute
     Set-Content "$env:ProgramData\LumaGame\brought" ''
-    Get-Process rest -ErrorAction SilentlyContinue | Stop-Process -Force -PassThru | Wait-Process
+    Resting | Stop-Process -Force -PassThru | Wait-Process
     if ($argument) { As-Game $rest $argument 'rests'; return }   # a task of its own, as it keeps running
     [void](Until 20 { (Get-ScheduledTask 'LumaGame rest').State -ne 'Running' })   # until Windows knows, it starts no second one
     Enable-ScheduledTask 'LumaGame rest' | Out-Null
@@ -438,13 +532,13 @@ Ask launch   # for Punktfunk the game was over with that
 Must 'Play goes on with it all the same' (Until 90 { @(Beside).Count -eq 1 -and (Open longshot-game).Count -eq 1 -and (Open longshot-game)[0].Id -eq $open -and -not (Still longshot-game) })
 Rest-Anew   # when Play is what starts the PC, the program that lets it rest is younger than the game's start too
 Start-Sleep 14   # what stands beside the game shows itself to Punktfunk after ten seconds without a TV
-$resident = (Get-Process rest).Id
+$resident = (Resting)[0].Id
 Ask end
 Must 'and it ends when Punktfunk is asked to end it' (Until 40 { (Open longshot-game).Count -eq 0 -and @(Beside).Count -eq 0 })
 Start-Sleep 12   # Punktfunk ends by force what is still there after ten seconds
-Must 'but what lets the PC rest does not' ((Get-Process rest -ErrorAction SilentlyContinue).Id -eq $resident)
+Must 'but what lets the PC rest does not' ((Resting).Id -eq $resident)
 Stop-Process -Id $resident -Force   # Windows lists it a moment longer
-Must 'which is back by itself when something does end it' (Until 90 { (Get-Process rest -ErrorAction SilentlyContinue | Where-Object Id -ne $resident).SessionId -eq $game })
+Must 'which is back by itself when something does end it' (Until 90 { Resting | Where-Object Id -ne $resident })
 
 Write-Host '== a game of Steam, with this screen for the TV'
 $tv = "$env:ProgramData\LumaGame\tv-screen.txt"
@@ -457,6 +551,12 @@ $frames = "$env:ProgramData\LumaGame\frames"
 Copy-Item "$env:SystemRoot\System32\version.dll" "$frames\MFGUnlocker.dll"
 Rest-Anew
 Must 'the PC runs at full speed while the TV plays' (Until 30 { (powercfg /getactivescheme) -match '8c5e7fda' })
+Must 'Windows does not count it as idle meanwhile' (Until 10 { (powercfg /requests | Out-String) -match '(?s)DISPLAY:.*rest\.exe.*SYSTEM:' })
+# The other account's programs give way while the TV plays, and only then.
+function Stands-Back { (Others).PriorityClass -eq 'Idle' -and [Screen]::Efficiency((Others).Id) }
+function As-Before { (Others).PriorityClass -eq $before -and -not [Screen]::Efficiency((Others).Id) -and -not (Test-Path "$env:ProgramData\LumaGame\aside.txt") }
+Must 'the other account stands back' (Until 40 { Stands-Back })
+Must "this one's programs do not" ((Resting)[0].PriorityClass -eq 'Normal')
 To-Start 'steam:400'
 Ask launch
 Must 'Steam is asked for it, without its own window' (Until 30 { (Get-Content C:\Users\Public\steam.txt -ErrorAction SilentlyContinue) -eq '-silent -applaunch 400' })
@@ -478,6 +578,8 @@ Must 'and moves when the account is back' (Until 60 { (Front) -eq $game -and -no
 Must 'with Punktfunk ready' (Until 60 { (Seen).seat.state -eq 'ready' })
 Rest-Anew
 Must 'the PC runs as before without the TV' (Until 30 { (powercfg /getactivescheme) -match $balanced })
+Must 'and so does the other account' (Until 40 { As-Before })
+Must 'the PC may be idle again' ((powercfg /requests | Out-String) -notmatch 'rest\.exe')
 $was = (Open rehearsal)[0].Id
 Ask launch   # Punktfunk started anew with the change of accounts, and forgot the game
 Start-Sleep 14
@@ -557,6 +659,41 @@ Must 'it is left alone from then on' ((Open LosslessScaling).Count -eq 1 -and -n
 Ask end
 Must 'and is gone with the game' (Until 40 { (Open rehearsal).Count -eq 0 -and (Open play).Count -eq 0 -and (Open LosslessScaling).Count -eq 0 })
 Set-Content $tv $usual
+
+Write-Host '== what had the other account stand back ends while the TV plays'
+Set-Content $tv $card
+Rest-Anew
+Must 'the other account stands back' (Until 40 { Stands-Back })
+$aside = Get-CimInstance Win32_Process -Filter "Name='rest.exe'" | Where-Object CommandLine -like '* aside *'
+Stop-Process -Id $aside.ProcessId -Force
+Set-Content $tv $usual
+Rest-Anew
+Must 'it is back within a minute or so, and puts back what it had changed' (Until 100 { As-Before })
+
+Write-Host '== somebody signs in by hand, and asks for the desktop'
+(Get-Item "$env:ProgramData\LumaGame\brought").LastWriteTime = (Get-Date).AddMinutes(-1)
+Resting | Stop-Process -Force -PassThru | Wait-Process
+[void](Until 20 { (Get-ScheduledTask 'LumaGame rest').State -ne 'Running' })
+Start-ScheduledTask 'LumaGame rest'
+Must 'no desktop comes unasked' (-not (Desktop))
+Start-Sleep 5
+As-Game-PowerShell "(New-Object -ComObject WScript.Shell).AppActivate('LumaGame desktop'); Start-Sleep 1; (New-Object -ComObject WScript.Shell).SendKeys('{ENTER}')"
+Start-Sleep 8
+As-Game-PowerShell " Add-Type -Namespace L -Name W -MemberDefinition '[DllImport(`"user32.dll`")] public static extern IntPtr FindWindow(string c, string n);'; Set-Content C:\Users\Public\taskbar.txt ([L.W]::FindWindow('Shell_TrayWnd', `$null))"
+Must 'its button brings the whole desktop, taskbar and all' (Until 60 { (Desktop) -and "$(Get-Content C:\Users\Public\taskbar.txt -ErrorAction SilentlyContinue)" -notin '', '0' })
+
+Write-Host '== the companion cannot start'
+Set-ItemProperty $winlogon ForceAutoLogon 1 -Type DWord
+Disable-ScheduledTask 'LumaGame rest' | Out-Null
+Resting | Stop-Process -Force -PassThru | Wait-Process
+Rename-Item $rest rest.gone
+logoff $game
+Must 'it signs out' (Until 60 { -not (Get-Process -IncludeUserName -ErrorAction SilentlyContinue | Where-Object UserName -like '*\Game') })
+Must 'and in again, to a desktop' (Until 180 { Session })
+$game = Session
+Rename-Item "$env:ProgramData\LumaGame\rest.gone" rest.exe
+Enable-ScheduledTask 'LumaGame rest' | Out-Null
+Set-ItemProperty $winlogon ForceAutoLogon 0 -Type DWord
 
 Write-Host 'All so.'
 

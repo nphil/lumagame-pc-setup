@@ -1,8 +1,0 @@
-[
-  { "id": "c6", "at": 1798069920000, "what": "Zelda is sharper", "detail": "Almost full 4K and the longest view distance", "by": "Claude", "from": "83 %", "to": "92 %", "brought": "60 fps as before", "undo": true },
-  { "id": "c5", "at": 1798068000000, "what": "Graphics kept ready", "detail": "The driver keeps 16 GB of what games prepared", "by": "Claude", "from": "the driver's own limit", "to": "16 GB", "brought": "Zelda loads in 10 s instead of 5 min", "undo": true },
-  { "id": "c4", "at": 1798066200000, "what": "Frame generation for Zelda", "detail": "The card makes every second picture itself", "by": "Claude", "from": "60 fps", "to": "119 fps", "brought": "Twice as smooth", "undo": true },
-  { "id": "c3", "at": 1798062000000, "what": "Card firmware", "detail": "Opens the card's whole memory to the processor", "by": "Owner", "from": "off", "to": "on", "brought": "No difference in Zelda", "undo": false },
-  { "id": "c2", "at": 1798054080000, "what": "Nvidia driver", "detail": null, "by": "Owner", "from": "610.88", "to": "621.47", "brought": null, "undo": true },
-  { "id": "c1", "at": 1798053900000, "what": "Windows starts first", "detail": "The network start is after it", "by": "Claude", "from": "103 s", "to": "28 s", "brought": "A restart is 75 s faster", "undo": true }
-]

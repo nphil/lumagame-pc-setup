@@ -203,6 +203,7 @@ static class Native {
     /// it: the streaming program would show the TV the PC as soon as any of that has a window, and end all of it with this one.
     public static int Start(string program, string arguments) {
         int desktop = OwnerOf(GetShellWindow());
+        if (desktop == 0) desktop = OwnerOf(FindWindowW(null, Rest.Title));   // no desktop in this account: the resting program stands for it
         var parent = OpenProcess(0x80, false, desktop != 0 ? desktop : Process.GetCurrentProcess().Id);
         IntPtr size = IntPtr.Zero, of = Marshal.AllocHGlobal(IntPtr.Size);
         InitializeProcThreadAttributeList(IntPtr.Zero, 1, 0, ref size);

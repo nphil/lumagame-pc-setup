@@ -1,13 +1,15 @@
 // What the account games run in shows while nobody uses the PC: black screens. A start from the TV then finds the account in front, with no
 // change of it, which costs 12 s or more; a key or a move of the mouse at the desk brings Windows' sign-in screen. The PC falls
-// asleep when it always did. setup.ps1 compiles this, play.cs, frames.cs, pad.cs and native.cs with the C# 5 compiler every Windows has and registers its
-// uses:
-//   rest.exe             in that account, from its sign-in on
+// asleep when it always did. setup.ps1 compiles this, play.cs, frames.cs, pad.cs, light.cs, aside.cs and native.cs with the C# 5 compiler every
+// Windows has and registers its uses:
+//   rest.exe             in that account, from its sign-in on; as its shell too, instead of Windows' desktop (light.cs)
+//   rest.exe aside NAME  as the system: the other accounts stand back while the TV plays (aside.cs)
 //   play.exe play GAME   in that account, as what the streaming program starts for a game: punktfunk/*/package.json, `exec`
 //   play.exe beside GAME the same for a game that is open and has nobody beside it any more
 //   rest.exe bring NAME  as the system, two minutes after somebody left the screen or locked it: the account back in front
 //   rest.exe lock NAME   as the system, whenever an account comes to the screen or leaves it: Windows locks what is in front when the PC
-//                        wakes, except this account, whose lock the TV would show; and from its next sign-in on nothing starts in it by itself
+//                        wakes, except this account, whose lock the TV would show; and from its next sign-in on nothing starts in it by itself,
+//                        and what light.cs sets there
 // play.exe is a copy of rest.exe. With a game Punktfunk ends every program of the companion's name that started after Play, and the one that
 // stays does when the PC was off: Play is what starts the PC then.
 using System;
@@ -29,6 +31,7 @@ static class Program {
     static void Main(string[] args) {
         if (args.Length == 2 && args[0] == "bring") { Accounts.Bring(args[1]); return; }
         if (args.Length == 2 && args[0] == "lock") { Accounts.Lock(args[1]); Accounts.StartsNothing(args[1]); return; }
+        if (args.Length == 2 && args[0] == "aside") { Aside.Run(args[1]); return; }
         if (args.Length > 1 && (args[0] == "play" || args[0] == "beside")) {
             Native.SetProcessDpiAwarenessContext(new IntPtr(-4));
             bool isNew = args[0] == "play";
@@ -50,6 +53,8 @@ static class Program {
         using (new Mutex(true, Rest.Title, out first)) {
             if (!first) return;
             Native.SetProcessDpiAwarenessContext(new IntPtr(-4));   // per monitor: sizes are pixels, so black covers all of each screen
+            // A task starts a program below normal, and what that starts inherits it: games, and the desktop.
+            Process.GetCurrentProcess().PriorityClass = ProcessPriorityClass.Normal;
             // Windows would show its notices, and every program's, on the TV over the game.
             Registry.SetValue(@"HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\PushNotifications", "ToastEnabled", 0);
             Native.LetLoad();
@@ -87,6 +92,12 @@ class Rest : Form {
     /// What stands on the TV's black screen, `null` while it has none, and the window before it.
     string onTv;
     IntPtr before;
+    /// Whether this account was signed in to without Windows' desktop.
+    readonly bool shell = Light.IsShell();
+    /// The offer of the desktop, and for how many seconds the TV has had this account with no game beside it.
+    Desk desk;
+    int alone;
+    EventWaitHandle tvPlays;
 
     /// In a `rehearsal` a program's input counts too: the machine it runs on has no hands.
     public Rest(bool rehearsal) {
@@ -106,8 +117,10 @@ class Rest : Form {
         var devices = new[] { new Native.RawDevice(2, Handle), new Native.RawDevice(6, Handle) };   // mice, keyboards
         if (!Native.RegisterRawInputDevices(devices, 2, Marshal.SizeOf(typeof(Native.RawDevice)))) throw new Win32Exception();
         Native.WTSRegisterSessionNotification(Handle, 0);
+        if (shell) Light.HideMinimized();
         second.Tick += delegate {
             steps = 0;
+            if (shell) OfferDesktop();
             foreach (var black in blacks) black.StayInFront();
             if (++seconds % 30 == 0) Game.LookAfter();
             if (use == Use.Playing && DateTime.UtcNow - changed > Ending) {
@@ -145,6 +158,12 @@ class Rest : Form {
     void Become(Use next) {
         use = next;
         AtFullSpeed(next == Use.Playing);
+        Light.KeepScreen(next == Use.Playing);
+        if (next == Use.Playing && tvPlays == null) tvPlays = new EventWaitHandle(false, EventResetMode.ManualReset, Aside.Tv);
+        else if (next != Use.Playing && tvPlays != null) {
+            tvPlays.Close();
+            tvPlays = null;
+        }
         changed = DateTime.UtcNow;
         Settle();
         Cover();
@@ -163,6 +182,25 @@ class Rest : Form {
         } else if (!on && File.Exists(note)) {
             Native.Plan = new Guid(File.ReadAllText(note));
             File.Delete(note);
+        }
+    }
+
+    /// Without a desktop there is nothing to use after a sign-in by hand, nor on a TV that was given the desktop: that is an entry of its list
+    /// which starts nothing, so no game's program stands beside it.
+    void OfferDesktop() {
+        int session = Process.GetCurrentProcess().SessionId;
+        bool desktop = Light.HasDesktop;
+        alone = use == Use.Playing && !desktop && !Array.Exists(Process.GetProcessesByName("play"), p => p.SessionId == session) ? alone + 1 : 0;
+        bool wanted = !desktop && (use == Use.ByHand || alone > 10);
+        if (wanted && desk == null) {
+            var screens = Native.Screens();
+            int on = screens.FindIndex(s => s.Tv == (use == Use.Playing));
+            desk = new Desk(on < 0 ? Screen.PrimaryScreen.Bounds : screens[on].At, use == Use.ByHand);
+            desk.Show();
+            desk.Activate();
+        } else if (!wanted && desk != null) {
+            desk.Close();
+            desk = null;
         }
     }
 
@@ -310,7 +348,8 @@ static class Accounts {
     /// They take memory and time from a game. Tasks are not among them. The account may not write this itself, and Windows reads it at a sign-in.
     public static void StartsNothing(string name) {
         if (SessionOf(name) < 0) return;   // its settings are there only while it is signed in
-        var its = new NTAccount(name).Translate(typeof(SecurityIdentifier));
+        var its = (SecurityIdentifier)new NTAccount(name).Translate(typeof(SecurityIdentifier));
+        Light.Set(its);
         foreach (string what in new[] { "DisableLocalMachineRun", "DisableCurrentUserRun" })
             Registry.SetValue(@"HKEY_USERS\" + its.Value + @"\Software\Microsoft\Windows\CurrentVersion\Policies\Explorer", what, 1);
         // There is no such policy for everybody's Startup folder, so this account may not look into it.
@@ -330,7 +369,7 @@ static class Accounts {
         return there;
     }
 
-    static int SessionOf(string name) {
+    public static int SessionOf(string name) {
         IntPtr list;
         int count, found = -1;
         if (!Native.WTSEnumerateSessionsW(IntPtr.Zero, 0, 1, out list, out count)) throw new Win32Exception();
