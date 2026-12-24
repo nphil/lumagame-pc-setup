@@ -14,8 +14,9 @@ $installed = "$env:ProgramFiles\LumaGame\pc\lumapc.exe"
 $punktfunk = "$env:ProgramData\punktfunk"
 $csc = "$env:SystemRoot\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
 $curl = "$env:SystemRoot\System32\curl.exe"
-# Git's curl and openssl take a certificate and its key from files, as the TV does; Windows' curl takes them only from its own store.
-$gitCurl = "$env:ProgramFiles\Git\mingw64\bin\curl.exe"
+# Git's curl, or MSYS2's, and openssl take a certificate and its key from files, as the TV does; Windows' curl takes them only from its own store.
+$gitCurl = Get-ChildItem "$env:ProgramFiles\Git", "$env:SystemDrive\msys64\usr\bin", "$env:SystemDrive\msys64\mingw64\bin" -Recurse -Filter curl.exe -ErrorAction SilentlyContinue |
+    Select-Object -First 1 -ExpandProperty FullName
 $openssl = "$env:ProgramFiles\Git\usr\bin\openssl.exe"
 $env:CURL_SSL_BACKEND = 'openssl'
 $secret = 'Rehearsal-4711-only!'
