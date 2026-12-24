@@ -50,8 +50,9 @@ class Play : Form {
     bool screen, streamed;
     /// Runs while a game turns to the screen it stepped aside to: halted sooner it would stand in the middle of that.
     readonly System.Windows.Forms.Timer turns = new System.Windows.Forms.Timer { Interval = 1000 };
-    /// Blinks in a corner of the TV's screen, black on black, until its pictures go out: Windows draws a screen only when something on it changes, and
-    /// Punktfunk starts all over when none came within 1.5 s. A game that stepped aside is not on it yet. Slower than the TV's `Flow` (start.rs).
+    /// Blinks in a corner of the TV's screen, black on black, while that is empty and its pictures are to go out: Windows draws a screen only when
+    /// something on it changes, and Punktfunk starts all over when none came within 1.5 s. Slower than the TV's `Flow` (start.rs). Never over a game: one
+    /// that has the screen to itself loses it to such a window, and the picture breaks off (Slime Rancher 2).
     Black dot;
     readonly System.Windows.Forms.Timer blinks = new System.Windows.Forms.Timer { Interval = 100 };
     readonly Pad pad = new Pad();
@@ -144,11 +145,11 @@ class Play : Form {
     }
 
     void Blink() {
-        var its = Native.Screens().Find(s => s.Tv).At;
-        if (tv && !streamed && Native.Awake() - since < Streams) {
+        if (tv && !streamed && game.IsAside && Native.Awake() - since < Streams) {
+            var its = new Rectangle(Native.Screens().Find(s => s.Tv).At.Location, new Size(8, 8));
             if (dot == null) dot = new Black();
+            if (dot.Bounds != its) dot.Over(its, "", IntPtr.Zero);
             dot.BackColor = dot.BackColor == Color.Black ? Color.FromArgb(1, 1, 1) : Color.Black;
-            dot.Over(new Rectangle(its.Location, new Size(8, 8)), "", IntPtr.Zero);
             return;
         }
         blinks.Stop();
@@ -289,12 +290,15 @@ class Game {
     bool still, quiet, goesOn;
     TimeSpan began = Native.Awake(), small, asked, back, looked, woke;
     List<IntPtr> before = Native.Windows();
-    IntPtr asks, answered;
+    /// `filled`: filled the TV, as it is to again when it took the size of the screen it stepped aside to (Satisfactory).
+    IntPtr asks, answered, filled;
     long worked;
     string seen;
     /// Its window on the TV, and whether that fills the screen.
     public IntPtr Window { get; private set; }
     public bool Fills { get; private set; }
+    /// It left the TV's screen before that went, and has not filled the new one yet.
+    public bool IsAside { get; private set; }
     /// It was on the TV, so what is over now was the game and no launcher.
     protected bool WasThere { get; private set; }
     /// Somebody ended it.
@@ -490,6 +494,10 @@ class Game {
             Front(window, tv);
             front = Native.GetForegroundWindow();
         }
+        if (Fills) {
+            filled = window;
+            IsAside = false;
+        } else if (there && IsAside && window == filled && !Covers(at, tv)) Native.SetWindowPos(window, IntPtr.Zero, tv.X, tv.Y, tv.Width, tv.Height, 0x4014);
         string now = "the game is " + (there ? "on the TV, " : "on another screen, ") + (front == window ? "in front" : "behind " + Native.ProgramOf(front)) + ", " + at;
         if (now != seen) Log.Say(seen = now);
         bool isIt = Fills || there && !Native.IsAside(window) && Native.Awake() - small > Small;
@@ -611,13 +619,14 @@ class Game {
     /// ever once that goes, halted or not: Tiny Glade did at every fourth pause (2026-12-24). The others get over it, and some would take the size of
     /// the other screen and change its mode on the way back (Satisfactory, Slime Rancher 2): they stay, as does one that has the screen to itself.
     public bool StepAside() {
+        IsAside = false;
         var has = Native.Loaded(Native.OwnerOf(Window)) ?? new List<string>();
         var own = Native.Screens().FindAll(s => !s.Tv);
         if (!has.Exists(one => Regex.IsMatch(one, @"\\(nvoglv|amdvlk|igvk)[^\\]*$", RegexOptions.IgnoreCase)) || own.Count == 0 || HasScreen || Native.IsIconic(Window)) return false;
         var to = own.OrderByDescending(s => s.At.Width * s.At.Height).First().At;
         Log.Say("it draws with Vulkan, and steps aside");
         Native.SetWindowPos(Window, IntPtr.Zero, to.X, to.Y, 0, 0, 0x4015);
-        return true;
+        return IsAside = true;
     }
 
     /// The TV does not show it now. It is silent at once, and stands still when it may, and `turned` if it stepped aside.
