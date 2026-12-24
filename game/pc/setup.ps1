@@ -3,11 +3,12 @@
 # Each part looks first and changes only what is not right yet, so it can be run again at any time. To look and change nothing:
 #   & ([scriptblock]::Create((irm https://forge.invalid/pc/setup.ps1))) -Check
 # Games without a store come from the folder in $env:GAMES_FOLDER; $env:GAMES_ONLY names the ones to list, when not all of them.
+# -RemoveApp only takes the PC app (docs/lumagame/pc-app.md) away again.
 # $env:FRAME_GENERATION = 'on' gives Nvidia's frame generation to games on an RTX 20 or 30, by a mod Nvidia has no part in (frames.cs); 'off' takes
 # it away again. Longshot gets Nvidia's files for it from Nvidia, under the licences in that download, which 'on' accepts. All three are remembered.
 # The account games run in gets a lighter Windows, without the desktop (docs/lumagame/light-game-mode.md); $env:LIGHT_GAMING = 'off' gives it the
 # usual one back and 'on' takes it away again. That is remembered too.
-param([switch]$Check, [string]$Name = 'Game', [securestring]$Password, [string]$Games = $env:GAMES_FOLDER,
+param([switch]$Check, [switch]$RemoveApp, [string]$Name = 'Game', [securestring]$Password, [string]$Games = $env:GAMES_FOLDER,
     [string[]]$Only = @($env:GAMES_ONLY -split ';' | Where-Object { $_ }), [string]$Frames = $env:FRAME_GENERATION, [string]$Light = $env:LIGHT_GAMING,
     [string]$From = 'https://forge.invalid/pc')
 $ErrorActionPreference = 'Stop'
@@ -53,6 +54,143 @@ function Number($text, $key, $name, $value) {
         if (-not (Test-Path $key)) { New-Item -Path $key -Force | Out-Null }
         Set-ItemProperty -Path $key -Name $name -Type DWord -Value $value
     }
+}
+
+# --- LumaGame on the PC: what puts it in and takes it away ----------------------------------------------------------------------
+
+# This script does it and not the program itself: the program only ever runs as what it was registered for.
+$app = "$env:ProgramFiles\LumaGame\pc\lumapc.exe"
+$menu = "$env:ProgramData\Microsoft\Windows\Start Menu\Programs\LumaGame.lnk"
+function Test-App { (Test-Path $app) -and @(Get-Service LumaGamePC, LumaGamePCHelper -ErrorAction SilentlyContinue | Where-Object Status -eq 'Running').Count -eq 2 }
+# What a virus scanner distrusts it takes away seconds after that first ran, services and all. Its name for it, where Defender did.
+function Get-Taken($since) {
+    Get-MpThreatDetection -ErrorAction SilentlyContinue | Where-Object { $_.LastThreatStatusChangeTime -ge $since -and "$($_.Resources)" -match 'lumapc|LumaGamePC' } |
+        ForEach-Object { (Get-MpThreat -ThreatID $_.ThreatID -ErrorAction SilentlyContinue).ThreatName } | Select-Object -First 1
+}
+function Remove-App {
+    foreach ($service in 'LumaGamePC', 'LumaGamePCHelper') {
+        if (Get-Service $service -ErrorAction SilentlyContinue) { Stop-Service $service -Force -ErrorAction SilentlyContinue; sc.exe delete $service | Out-Null }
+    }
+    Remove-NetFirewallRule -DisplayName 'LumaGame PC', 'LumaGame PC TV' -ErrorAction SilentlyContinue
+    Remove-Item $menu -Force -ErrorAction SilentlyContinue
+    for ($try = 0; (Test-Path (Split-Path $app)) -and $try -lt 50; $try++) { Remove-Item (Split-Path $app) -Recurse -Force -ErrorAction SilentlyContinue; Start-Sleep -Milliseconds 200 }
+}
+function Do-Tool { param($tool) $said = & $tool @args; if ($LASTEXITCODE) { throw "$tool $args failed: $said" } }
+# The two services with their accounts and rights, and the firewall's rules. swap.ps1 gets the same words, for when a scanner took them.
+function Register-App {
+    # The helper first: the other service runs as an account that exists once its service does.
+    if (-not (Get-Service LumaGamePCHelper -ErrorAction SilentlyContinue)) {
+        New-Service LumaGamePCHelper -BinaryPathName "`"$app`" helper" -DisplayName 'LumaGame PC (helper)' -StartupType Automatic | Out-Null
+    }
+    if (-not (Get-Service LumaGamePC -ErrorAction SilentlyContinue)) {
+        New-Service LumaGamePC -BinaryPathName "`"$app`" service" -DisplayName 'LumaGame PC' -StartupType Automatic -DependsOn LumaGamePCHelper | Out-Null
+    }
+    Do-Tool sc.exe config LumaGamePC obj= 'NT SERVICE\LumaGamePC'
+    Do-Tool sc.exe sidtype LumaGamePC unrestricted
+    Do-Tool sc.exe privs LumaGamePC SeChangeNotifyPrivilege
+    foreach ($service in 'LumaGamePC', 'LumaGamePCHelper') { Do-Tool sc.exe failure $service reset= 86400 actions= restart/5000/restart/30000/restart/60000 }
+    foreach ($door in @(@('LumaGame PC', 47700), @('LumaGame PC TV', 47701))) {
+        Remove-NetFirewallRule -DisplayName $door[0] -ErrorAction SilentlyContinue
+        New-NetFirewallRule -DisplayName $door[0] -Direction Inbound -Action Allow -Protocol TCP -LocalPort $door[1] -Profile Private -RemoteAddress LocalSubnet -Program $app | Out-Null
+    }
+}
+# The program in place, registered, its folders and who may touch them, and the step that puts an update in. Running it again puts all of it right.
+function Install-App($file) {
+    # A folder or file of the app, not a link somebody put in its place to have this write elsewhere.
+    function Plain($path, $kind) {
+        $found = Get-Item -LiteralPath $path -Force -ErrorAction SilentlyContinue
+        if ($found -and ($found.Attributes -band [IO.FileAttributes]::ReparsePoint -or $found.PSIsContainer -ne ($kind -eq 'folder'))) { throw "$path is not a plain $kind. Remove it first." }
+        [bool]$found
+    }
+    foreach ($service in 'LumaGamePC', 'LumaGamePCHelper') {
+        if (Get-Service $service -ErrorAction SilentlyContinue) { Stop-Service $service -Force }
+    }
+    $folder = Split-Path $app
+    New-Item -ItemType Directory -Force $folder | Out-Null
+    # A service says it has stopped a moment before its process has let go of the program.
+    for ($try = 0; ; $try++) { try { Copy-Item $file $app -Force; break } catch { if ($try -ge 50) { throw }; Start-Sleep -Milliseconds 200 } }
+    $swap = @'
+# Run by the app's helper, as the system (docs/lumagame/pc-app.md): puts the new program, next.exe in -Update, in the place of the one
+# beside this script, watches it for a minute and puts the one before, now.exe, back when the new one does not come up or does not
+# stay. What it leaves in -Update, `done` or `back`, tells the helper that runs then how it went.
+param([Parameter(Mandatory)][string]$Update)
+$ErrorActionPreference = 'Stop'
+$app = "$PSScriptRoot\lumapc.exe"
+# --- registration ---
+$services = 'LumaGamePC', 'LumaGamePCHelper'
+function Put($from) {
+    foreach ($service in $services) { Stop-Service $service -Force -ErrorAction SilentlyContinue }
+    # A service says it has stopped a moment before its process has let go of the program.
+    for ($try = 0; ; $try++) { try { Copy-Item "$Update\$from" $app -Force; return } catch { if ($try -ge 50) { throw }; Start-Sleep -Milliseconds 200 } }
+}
+function Start-App { Start-Service LumaGamePCHelper; Start-Service LumaGamePC }
+function Test-Up {
+    (Test-Path $app) -and @(Get-Service $services -ErrorAction SilentlyContinue | Where-Object Status -eq 'Running').Count -eq 2 -and
+        [bool](Get-NetTCPConnection -LocalPort 47700 -State Listen -ErrorAction SilentlyContinue)
+}
+$good = $false
+try {
+    Put 'next.exe'
+    Start-App
+    for ($tick = 0; -not (Test-Up) -and $tick -lt 60; $tick++) { Start-Sleep -Milliseconds 500 }
+    # What a scanner distrusts it takes away soon after it first ran, so a start alone is not enough.
+    for ($tick = 0; (Test-Up) -and $tick -lt 30; $tick++) { Start-Sleep 2 }
+    $good = $tick -ge 30
+} catch { }
+if ($good) { [IO.File]::WriteAllText("$Update\done", ''); return }
+$why = ''
+if (-not (Test-Path $app) -or -not (Test-Path "$Update\next.exe")) { $why = 'Windows took the new version away, so the one before is back. Protection history in Windows Security says why.' }
+# Whatever takes it may still be at it.
+Start-Sleep 5
+Put 'now.exe'
+Register-App
+# Before the start: the helper that comes up reads it.
+[IO.File]::WriteAllText("$Update\back", $why)
+Start-App
+'@
+    $registration = "function Do-Tool {${function:Do-Tool}}`nfunction Register-App {${function:Register-App}}"
+    [IO.File]::WriteAllText("$folder\swap.ps1", $swap.Replace('# --- registration ---', $registration))
+    Register-App
+
+    $system, $admins, $users = '*S-1-5-18', '*S-1-5-32-544', '*S-1-5-32-545'
+    $account = '*' + (New-Object Security.Principal.NTAccount 'NT SERVICE\LumaGamePC').Translate([Security.Principal.SecurityIdentifier]).Value
+    # Makes $path the administrators' and lets only those named at it.
+    function Permit($path, [string[]]$may, [switch]$All) {
+        if ($All) {
+            Do-Tool icacls.exe $path /setowner $admins /t /l /q
+            Do-Tool icacls.exe $path /reset /t /l /q
+        } else { Do-Tool icacls.exe $path /setowner $admins /l /q }
+        $grants = $may | ForEach-Object { $who, $what = $_ -split '='; "${who}:(OI)(CI)$what" }
+        Do-Tool icacls.exe $path /inheritance:r /grant:r @grants /q
+    }
+    $data = "$env:ProgramData\LumaGame"
+    $pc, $helper = "$data\pc", "$data\helper"
+    if (-not (Plain $data 'folder')) { New-Item -ItemType Directory $data | Out-Null }
+    # The games' programs are there too, which every account may read and not change.
+    Permit $data "$system=F", "$admins=F", "$users=RX"
+    foreach ($path in $pc, $helper) { if (-not (Plain $path 'folder')) { New-Item -ItemType Directory $path | Out-Null } }
+    # The certificate's key is the service's alone. An administrator has to take it to be allowed to set its permissions, and set
+    # those before its owner can be changed like that of everything else.
+    $key = "$pc\key.pem"
+    $kept = Plain $key 'file'
+    if ($kept) {
+        Do-Tool takeown.exe /f $key /a
+        Do-Tool icacls.exe $key /reset /l /q
+    }
+    Permit $pc "$system=F", "$admins=F", "$account=F" -All
+    Permit $helper "$system=F", "$admins=F", "$account=RX" -All
+    if ($kept) { Do-Tool icacls.exe $key /inheritance:r /grant:r "${account}:F" /q }
+    # Who may ask for the first window's code, besides the administrators.
+    $me = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+    if ($me -ne 'S-1-5-18' -or -not (Test-Path "$helper\owner.txt")) { [IO.File]::WriteAllText("$helper\owner.txt", $me) }
+
+    Start-Service LumaGamePCHelper
+    Start-Service LumaGamePC
+}
+if ($RemoveApp) {
+    Remove-App
+    Say 'done' "LumaGame on the PC is removed; what it kept stays in $env:ProgramData\LumaGame\pc"
+    return
 }
 
 # A setting of Nvidia's driver for all programs, as its control panel has it; nothing while the driver's own default holds.
@@ -682,28 +820,39 @@ Start-Process "$env:SystemRoot\explorer.exe"
 
 # --- LumaGame on the PC -----------------------------------------------------------------------------------------------------------
 
-# The program that always runs and the page it serves, at home only (docs/lumagame/pc-app.md). Its own setup puts its two services in and keeps
-# who was let in; the names the page is reached by are its, too: `lumapc setup --name NAME`.
-$app = "$env:ProgramFiles\LumaGame\pc\lumapc.exe"
+# The program that always runs and the page it serves, at home only (docs/lumagame/pc-app.md). It keeps who was let in; the names the page
+# is reached by are its, too: `lumapc setup --name NAME`, then `Restart-Service LumaGamePC`.
 $built = $From -replace '[\\/]pc$', '/pc-app'
 $newest = try { if ($built -like 'https:*') { Invoke-RestMethod "$built/lumapc.json" } else { Get-Content "$built/lumapc.json" -Raw -ErrorAction Stop | ConvertFrom-Json } } catch { }
 if ($newest) {
     Part "LumaGame on the PC runs ($($newest.version), $($newest.commit))" {
-        (Get-FileHash $app -ErrorAction SilentlyContinue).Hash -eq $newest.sha256 -and @(Get-Service LumaGamePC, LumaGamePCHelper | Where-Object Status -eq 'Running').Count -eq 2
+        (Get-FileHash $app -ErrorAction SilentlyContinue).Hash -eq $newest.sha256 -and (Test-App)
     } {
+        $since = Get-Date
         $file = "$env:TEMP\lumapc.exe"
-        if ($built -like 'https:*') { Invoke-WebRequest "$built/lumapc.exe" -OutFile $file -UseBasicParsing } else { Copy-Item "$built/lumapc.exe" $file }
-        if ((Get-FileHash $file).Hash -ne $newest.sha256) { Remove-Item $file; throw 'the download is damaged; run this again' }
-        $said = "$env:TEMP\lumapc.txt"
-        $run = Start-Process $file 'setup' -Wait -PassThru -WindowStyle Hidden -RedirectStandardError $said
-        if ($run.ExitCode) { throw "$(Get-Content $said -Raw)".Trim() }
-        Remove-Item $file, $said
-        Start-Sleep 2
+        try {
+            if ($built -like 'https:*') { Invoke-WebRequest "$built/lumapc.exe" -OutFile $file -UseBasicParsing } else { Copy-Item "$built/lumapc.exe" $file }
+            if ((Get-FileHash $file).Hash -ne $newest.sha256) { Remove-Item $file; throw 'the download is damaged; run this again' }
+            Install-App $file
+            Start-Sleep 20
+            if (-not (Test-App)) { throw 'it was set up but did not stay; run this again' }
+            Remove-Item $file
+        } catch {
+            $name = Get-Taken $since
+            if (-not $name) { throw }
+            # Nothing half set up stays behind. What the program keeps about the PC stays for the next try.
+            Remove-App
+            Remove-Item $file -Force -ErrorAction SilentlyContinue
+            $script:taken = $true
+            throw "Windows Defender took it away as $name; nothing of it is left, and game streaming is not touched"
+        }
     }
-    Part "it is in the Start menu" { Test-Path "$env:ProgramData\Microsoft\Windows\Start Menu\Programs\LumaGame.lnk" } {
-        $link = (New-Object -ComObject WScript.Shell).CreateShortcut("$env:ProgramData\Microsoft\Windows\Start Menu\Programs\LumaGame.lnk")
-        $link.TargetPath = $app; $link.Arguments = 'open'; $link.IconLocation = "$(Split-Path $app)\lumagame.ico"; $link.Description = 'LumaGame on the PC'
-        $link.Save()
+    if (-not $script:taken) {
+        Part "it is in the Start menu" { Test-Path $menu } {
+            $link = (New-Object -ComObject WScript.Shell).CreateShortcut($menu)
+            $link.TargetPath = $app; $link.Arguments = 'open'; $link.IconLocation = "$app,0"; $link.Description = 'LumaGame on the PC'
+            $link.Save()
+        }
     }
 }
 

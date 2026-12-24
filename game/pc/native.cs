@@ -249,6 +249,14 @@ static class Native {
         return SendMessageTimeoutW(window, 0, IntPtr.Zero, IntPtr.Zero, 0, 200, out said) != IntPtr.Zero;
     }
 
+    /// The pointer stays on the TV's screen: beside it are the monitors at the desk, where nobody on the couch finds it again. A game that holds it on
+    /// a part of the screen itself goes on doing so, and Windows lets go of it whenever another window comes in front.
+    public static void KeepPointer(Rectangle tv) {
+        int[] now = new int[4], to = { tv.Left, tv.Top, tv.Right, tv.Bottom };
+        if (!GetClipCursor(now) || !tv.Contains(Rectangle.FromLTRB(now[0], now[1], now[2], now[3]))) ClipCursor(to);
+    }
+    public static void FreePointer() { ClipCursor(null); }
+
     /// Presses keys together.
     public static void Press(params byte[] keys) {
         foreach (var key in keys) keybd_event(key, 0, 0, UIntPtr.Zero);
@@ -311,6 +319,8 @@ static class Native {
     [DllImport("user32.dll")] public static extern bool IsIconic(IntPtr window);
     [DllImport("user32.dll")] static extern int GetWindowLongW(IntPtr window, int what);
     [DllImport("user32.dll")] static extern IntPtr SendMessageTimeoutW(IntPtr window, int message, IntPtr w, IntPtr l, int how, int milliseconds, out IntPtr said);
+    [DllImport("user32.dll")] static extern bool GetClipCursor([Out] int[] at);
+    [DllImport("user32.dll")] static extern bool ClipCursor(int[] at);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClassNameW(IntPtr window, StringBuilder kind, int length);
     [DllImport("user32.dll")] static extern bool SystemParametersInfoW(int what, int number, IntPtr value, int how);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetWindowTextW(IntPtr window, StringBuilder title, int length);
