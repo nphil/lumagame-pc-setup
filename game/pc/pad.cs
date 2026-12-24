@@ -95,7 +95,15 @@ class Pad {
             Native.Press(27);
             back = Native.Awake();
         }
-        if ((pressed & Y) != 0) Native.Press(0x5B, 17, (byte)'O');   // the Windows key, Ctrl and O: it opens and closes
+        if ((pressed & Y) != 0) Keyboard();
+    }
+
+    /// Opens the keyboard on the screen, or closes it.
+    public static void Keyboard() {
+        if (Light.HasDesktop) { Native.Press(0x5B, 17, (byte)'O'); return; }   // the Windows key, Ctrl and O: the desktop's shortcut
+        IntPtr open = Native.FindWindowW("OSKMainClass", null);
+        if (open != IntPtr.Zero) Native.PostMessageW(open, 0x112, (IntPtr)0xF060, IntPtr.Zero);   // close, as its cross does
+        else try { Process.Start("osk.exe"); } catch (System.ComponentModel.Win32Exception) { }   // a Windows without it
     }
 
     void Click(bool now) {

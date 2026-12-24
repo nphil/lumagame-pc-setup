@@ -352,21 +352,13 @@ Sign-Anew
 Must 'and no desktop comes with a sign-in' (-not (Desktop))
 $measured = @(Uses 'the light Windows')
 Must "and nothing else starts by itself$((Get-ChildItem $noted).Name | ForEach-Object { ", but $_" })" (-not (Get-ChildItem $noted))
-# The controller and pad.cs press Windows with Ctrl and O for the keyboard on the screen, which Explorer is not there to hear.
-As-Game-PowerShell @'
-Add-Type -Namespace L -Name K -MemberDefinition '[DllImport("user32.dll")] public static extern void keybd_event(byte k, byte s, uint f, UIntPtr e);'
-foreach ($k in 0x5B, 0x11, 0x4F) { [L.K]::keybd_event($k, 0, 0, [UIntPtr]::Zero) }
-foreach ($k in 0x4F, 0x11, 0x5B) { [L.K]::keybd_event($k, 0, 2, [UIntPtr]::Zero) }
-'@
-Write-Host "Windows with Ctrl and O alone brings the keyboard: $(Until 10 { Get-Process osk -ErrorAction SilentlyContinue })"
-Get-Process osk -ErrorAction SilentlyContinue | Stop-Process -Force
-$was = (Resting)[0].Id
-$since = Get-Date
-Stop-Process -Id $was -Force
-Must 'should the companion end, it is back' (Until 90 { Resting | Where-Object Id -ne $was })
-Write-Host "after $([int]((Get-Date) - $since).TotalSeconds) s"
-# Windows may bring back a shell that ends at once. The checks below end it to start it their own way, so here only its task does.
-Set-ItemProperty $winlogon AutoRestartShell 0 -Type DWord
+# The controller's Y: Windows' shortcut for the keyboard on the screen is the desktop's.
+$keyboard = "[Reflection.Assembly]::LoadFile('C:\ProgramData\LumaGame\play.exe').GetType('Pad').GetMethod('Keyboard').Invoke(`$null, `$null)"
+As-Game-PowerShell $keyboard
+Must 'the controller opens the keyboard on the screen' (Until 20 { Get-Process osk -ErrorAction SilentlyContinue })
+Start-Sleep 3
+As-Game-PowerShell $keyboard
+Must 'and closes it' (Until 20 { -not (Get-Process osk -ErrorAction SilentlyContinue) })
 
 Write-Host '== the one switch gives the desktop back'
 & $setup -Password $password -From $PSScriptRoot -Light off
