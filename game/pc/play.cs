@@ -693,7 +693,8 @@ class SteamGame : Game {
         }
         if (by.EndsWith("dxsetup.exe", StringComparison.OrdinalIgnoreCase)) return both("d3dx9_43.dll") && both("xinput1_3.dll") && both("XAudio2_7.dll");
         if (Regex.IsMatch(by, "vulkanrt", RegexOptions.IgnoreCase)) return both("vulkan-1.dll");
-        return Regex.IsMatch(by, @"\\dotnet\\4", RegexOptions.IgnoreCase);   // a part of Windows
+        // 4 is a part of Windows. 3.5 is not, but few that list it use it (Road Redemption runs without), and a start that waits for it never comes.
+        return Regex.IsMatch(by, @"\\dotnet\\", RegexOptions.IgnoreCase);
     }
 
     protected override bool Its(Native.Entry program) {

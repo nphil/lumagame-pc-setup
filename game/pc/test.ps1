@@ -11,6 +11,7 @@ function Must($what, $so) {
     # What the companion wrote of this game and of the one before, and who runs in the account.
     foreach ($log in Get-ChildItem C:\Users\Game\AppData\Local\LumaGame\*.txt -ErrorAction SilentlyContinue) { Write-Host "-- $($log.Name)"; Get-Content $log | Write-Host }
     Get-Process -IncludeUserName -ErrorAction SilentlyContinue | Where-Object UserName -like '*\Game' | ForEach-Object { Write-Host "-- runs: $($_.Id) $($_.Name) $($_.MainWindowTitle)" }
+    foreach ($key in 'Run', 'RunOnce') { foreach ($view in 'SOFTWARE', 'SOFTWARE\WOW6432Node') { $its = Get-Item "HKLM:\$view\Microsoft\Windows\CurrentVersion\$key" -ErrorAction SilentlyContinue; if ($its) { Write-Host "-- $view $key`: $($its.GetValueNames() -join ', ')" } } }
     if ($at) { Write-Host "-- Punktfunk: $((Seen).seat | ConvertTo-Json -Compress) $((& curl.exe -sSk -H "Authorization: Bearer $token" $at/status | ConvertFrom-Json).games | ConvertTo-Json -Compress)" }
     throw "NOT SO: $what"
 }
