@@ -99,6 +99,7 @@ fn help(mut stop: watch::Receiver<bool>) -> Result<(), String> {
     let mut owners = vec!["S-1-5-32-544".to_string()];
     owners.extend(std::fs::read_to_string(folder.join("owner.txt")).ok().map(|s| s.trim().to_string()).filter(|s| s.starts_with("S-1-") && s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')));
     let jobs = Arc::new(Jobs::new(WinSystem));
+    jobs.watch_play();
     pipe::serve(pipe::SERVICE_PIPE, Pipe::Service, vec![service], jobs.clone()).map_err(fail)?;
     pipe::serve(pipe::OWNER_PIPE, Pipe::Owner, owners, jobs).map_err(fail)?;
     let runtime = tokio::runtime::Builder::new_current_thread().build().map_err(fail)?;

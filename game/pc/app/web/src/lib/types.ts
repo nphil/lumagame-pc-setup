@@ -87,6 +87,24 @@ export type Device = { id: string; name: string; kind: string; may: May[]; since
 export type Asking = { id: string; name: string; code: string; until: number };
 export type Devices = { in: Device[]; asking: Asking[] };
 
+export type Action = 'install' | 'update' | 'undo' | 'check' | 'remove' | 'stop';
+export type Drive = { id: string; name: string; free: number; size: number; takes: boolean };
+/** What the PC keeps of one game, and what Steam is at with it. */
+export type Kept = {
+  id: string;
+  title: string;
+  drive?: string;
+  bytes?: number;
+  version?: string;
+  changed?: number;
+  newer?: { version?: string; bytes?: number };
+  before?: string;
+  can: Action[];
+  job?: { action: Action; step: string; percent?: number; done?: number; all?: number; left?: number };
+  failed?: string;
+};
+export type Shelf = { drives: Drive[]; games: Kept[]; fetches: boolean; busy?: string };
+
 export type Topics = { now: Now; parts: Part[]; games: Game[]; changes: Change[]; ideas: Idea[]; devices: Devices };
 export type Topic = keyof Topics;
 export type State = { [T in Topic]: Topics[T] | null };

@@ -9,15 +9,17 @@ use std::process::Command;
 use std::ptr::null_mut;
 
 use windows_sys::Win32::Foundation::INVALID_HANDLE_VALUE;
-use windows_sys::Win32::Storage::FileSystem::{GetDiskFreeSpaceExW, GetFileVersionInfoSizeW, GetFileVersionInfoW, VS_FIXEDFILEINFO, VerQueryValueW};
+use windows_sys::Win32::Storage::FileSystem::{GetDiskFreeSpaceExW, GetFileVersionInfoSizeW, GetFileVersionInfoW, GetVolumeInformationW, VS_FIXEDFILEINFO, VerQueryValueW};
 use windows_sys::Win32::System::Diagnostics::ToolHelp::{CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW, TH32CS_SNAPPROCESS};
 use windows_sys::Win32::System::Power::{ES_CONTINUOUS, ES_SYSTEM_REQUIRED, SetThreadExecutionState};
+use windows_sys::Win32::System::RemoteDesktop::ProcessIdToSessionId;
 use windows_sys::Win32::System::Threading::{CREATE_NEW_PROCESS_GROUP, CREATE_NO_WINDOW};
 
-use super::player::SignedIn;
+use super::player::{self, SignedIn};
 use super::{nvapi, sys};
 use crate::helper::update::net;
-use crate::helper::{Player, System, loopback};
+use crate::helper::{Client, Player, System, loopback};
+use crate::shelf::Drive;
 
 /// The account games are played in (docs/lumagame/pc-setup.md).
 const PLAYER: &str = "Game";
@@ -49,6 +51,28 @@ pub struct WinSystem;
 impl WinSystem {
     fn punktfunk_folder() -> PathBuf {
         program_data().join("punktfunk")
+    }
+}
+
+/// What `pick` makes of the first running program it takes, by its file's name and process id.
+fn processes<T>(mut pick: impl FnMut(&str, u32) -> Option<T>) -> Option<T> {
+    // SAFETY: the snapshot is closed by `Handle`; the entry says its own size, and its name is NUL-terminated.
+    unsafe {
+        let snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+        if snapshot == INVALID_HANDLE_VALUE {
+            return None;
+        }
+        let snapshot = sys::Handle(snapshot);
+        let mut entry: PROCESSENTRY32W = std::mem::zeroed();
+        entry.dwSize = size_of::<PROCESSENTRY32W>() as u32;
+        let mut there = Process32FirstW(snapshot.0, &mut entry);
+        while there != 0 {
+            if let Some(found) = pick(&sys::text(entry.szExeFile.as_ptr()), entry.th32ProcessID) {
+                return Some(found);
+            }
+            there = Process32NextW(snapshot.0, &mut entry);
+        }
+        None
     }
 }
 
@@ -123,6 +147,44 @@ impl System for WinSystem {
         (unsafe { GetDiskFreeSpaceExW(folder.as_ptr(), &mut free, null_mut(), null_mut()) } != 0).then_some(free)
     }
 
+    fn steam(&self) -> Option<PathBuf> {
+        let folder = PathBuf::from(sys::registry_text(r"SOFTWARE\WOW6432Node\Valve\Steam", "InstallPath")?);
+        folder.join("steam.exe").is_file().then_some(folder)
+    }
+
+    fn steam_client(&self) -> Client {
+        let player = player::session_of(PLAYER);
+        processes(|name, id| {
+            if !name.eq_ignore_ascii_case("steam.exe") {
+                return None;
+            }
+            let mut session = 0;
+            // SAFETY: the number is written only when the call succeeds.
+            let known = unsafe { ProcessIdToSessionId(id, &mut session) } != 0;
+            // One of the player's is enough, whatever others run.
+            (known && Some(session) == player).then_some(Client::Open)
+        })
+        .or_else(|| processes(|name, _| name.eq_ignore_ascii_case("steam.exe").then_some(Client::Elsewhere)))
+        .unwrap_or_default()
+    }
+
+    fn volume(&self, folder: &Path) -> Option<Drive> {
+        let text = folder.to_string_lossy();
+        let letter = text.chars().next().filter(|c| c.is_ascii_alphabetic() && text.get(1..2) == Some(":"))?.to_ascii_uppercase();
+        let root = sys::wide(format!(r"{letter}:\"));
+        let (mut free, mut size) = (0, 0);
+        // SAFETY: the path is NUL-terminated; the third number is not asked for.
+        if unsafe { GetDiskFreeSpaceExW(root.as_ptr(), &mut free, &mut size, null_mut()) } == 0 {
+            return None;
+        }
+        let mut label = [0u16; 261];
+        // SAFETY: the buffer is as long as said, and what is not asked for is null.
+        let named = unsafe { GetVolumeInformationW(root.as_ptr(), label.as_mut_ptr(), label.len() as u32, null_mut(), null_mut(), null_mut(), null_mut(), 0) } != 0;
+        // SAFETY: the call NUL-terminates what it writes, and the buffer began as zeroes.
+        let name = if named { unsafe { sys::text(label.as_ptr()) } } else { String::new() };
+        Some(Drive { id: letter.to_string(), name, free, size, takes: false })
+    }
+
     fn keep_awake(&self) -> Box<dyn Any> {
         // SAFETY: flags only.
         unsafe { SetThreadExecutionState(ES_CONTINUOUS | ES_SYSTEM_REQUIRED) };
@@ -130,25 +192,7 @@ impl System for WinSystem {
     }
 
     fn playing(&self) -> bool {
-        // SAFETY: the snapshot is closed by `Handle`; the entry says its own size, and its name is NUL-terminated.
-        unsafe {
-            let snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
-            if snapshot == INVALID_HANDLE_VALUE {
-                return false;
-            }
-            let snapshot = sys::Handle(snapshot);
-            let mut entry: PROCESSENTRY32W = std::mem::zeroed();
-            entry.dwSize = size_of::<PROCESSENTRY32W>() as u32;
-            let mut there = Process32FirstW(snapshot.0, &mut entry);
-            while there != 0 {
-                let name = sys::text(entry.szExeFile.as_ptr());
-                if ["play.exe", "longshot-game.exe"].iter().any(|game| name.eq_ignore_ascii_case(game)) {
-                    return true;
-                }
-                there = Process32NextW(snapshot.0, &mut entry);
-            }
-            false
-        }
+        processes(|name, _| ["play.exe", "longshot-game.exe"].iter().any(|game| name.eq_ignore_ascii_case(game)).then_some(())).is_some()
     }
 
     fn unzip(&self, zip: &Path, member: &str, into: &Path) -> Result<(), String> {
@@ -158,7 +202,7 @@ impl System for WinSystem {
     }
 
     fn player(&self) -> Result<Box<dyn Player>, String> {
-        let signed_in = SignedIn::of(PLAYER).ok_or_else(|| format!("Sign in as {PLAYER} on the PC first: the game is built in that account."))?;
+        let signed_in = SignedIn::of(PLAYER).ok_or_else(|| format!("Sign in as {PLAYER} on the PC first."))?;
         Ok(Box::new(signed_in))
     }
 

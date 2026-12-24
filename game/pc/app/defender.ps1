@@ -18,10 +18,11 @@ Start-Service WinDefend
 & $mp -SignatureUpdate
 & $mp -ValidateMapsConnection
 if ($LASTEXITCODE) { throw 'NOT SO: the cloud protection is reached' }
-# The industry's harmless test file, in two halves so that this script is not it.
-try { [IO.File]::WriteAllText("$env:TEMP\eicar.com", ('X5O!P%@AP[4\PZX54(P^)7CC)7}$' + 'EICAR-STANDARD-ANTIVIRUS-TEST-FILE!$H+H*')) } catch { }
+# The industry's harmless test file, in two halves so that this script is not it. Written anew until it is found: the first may come before
+# the protection is up, which then looks at new files only.
 for ($tick = 0; -not @(Get-MpThreatDetection | Where-Object { "$($_.Resources)" -match 'eicar' }); $tick++) {
     if ($tick -ge 60) { throw 'NOT SO: the real-time protection finds the test file' }
+    try { [IO.File]::WriteAllText("$env:TEMP\eicar$tick.com", ('X5O!P%@AP[4\PZX54(P^)7CC)7}$' + 'EICAR-STANDARD-ANTIVIRUS-TEST-FILE!$H+H*')) } catch { }
     Start-Sleep 1
 }
 Write-Host 'so: Defender watches, with its cloud'

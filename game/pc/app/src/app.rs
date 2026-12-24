@@ -19,6 +19,7 @@ use crate::helper::update::{Finished, Status as Updates};
 use crate::helper::{ArtKind, Helper, Job, LibGame, StreamState, image_type};
 use crate::parts::{self, Facts, Frames, Remembered};
 use crate::sample::{Signal, Watch};
+use crate::shelf::{Action, Job as Doing, Newer, Shelf};
 use crate::store::{self, Journal, Undo, log, now_ms};
 use crate::types::*;
 use crate::versions::{self, Fetch};
@@ -526,6 +527,54 @@ impl App {
         let noted = self.record(by, switch.what.into(), Some(switch.detail.into()), switch.from, switch.to, Some(switch.back));
         self.changed();
         noted
+    }
+
+    /// What the PC keeps on its drives: Steam's games as the helper says them, the owner's own with what their
+    /// part knows.
+    pub fn shelf(&self) -> Result<Shelf, Fail> {
+        let shelf = self.ask(Job::Shelf {}).map_err(|why| Fail(409, why))?;
+        Ok(self.with_own(shelf))
+    }
+
+    /// Does one thing about one game; `seen` is the version the caller was shown for an update, `drive` where a
+    /// new game goes.
+    pub fn tend(&self, by: &str, id: &str, action: Action, seen: Option<&str>, drive: Option<String>) -> Result<Shelf, Fail> {
+        let zelda = self.facts(Duration::from_secs(5)).longshot.is_some_and(|(game, _)| game == id);
+        if zelda {
+            match action {
+                Action::Update => self.update(by, "longshot", Some(seen.ok_or_else(|| Fail(409, "Look again: no version was named.".into()))?))?,
+                Action::Undo => self.update(by, "longshot", None)?,
+                _ => return fail(409, "That cannot be done with this game."),
+            }
+            return self.shelf();
+        }
+        let job = Job::Tend { game: id.into(), action, drive, by: by.into() };
+        let shelf = self.ask(job).map_err(|why| Fail(409, why))?;
+        Ok(self.with_own(shelf))
+    }
+
+    fn with_own(&self, mut shelf: Shelf) -> Shelf {
+        let parts = self.parts();
+        let Some(part) = parts.iter().find(|p| p.id == "longshot") else { return shelf };
+        let Some(kept) = shelf.games.iter_mut().find(|k| part.game.as_deref() == Some(k.id.as_str())) else { return shelf };
+        let updates = lock(&self.updates);
+        let offers = |what: &str| part.can.iter().any(|c| c == what);
+        kept.version = part.installed.clone();
+        kept.before = updates.kept.get("longshot").cloned();
+        kept.failed = part.failed.clone();
+        kept.newer = offers("update").then(|| Newer { version: part.newest.clone(), bytes: None });
+        kept.job = updates.running.as_ref().filter(|r| r.part == "longshot").map(|r| Doing {
+            action: if r.undo { Action::Undo } else { Action::Update },
+            step: r.progress.step.clone(),
+            percent: r.progress.percent,
+            done: None,
+            all: None,
+            left: None,
+        });
+        if kept.job.is_none() {
+            kept.can = [("update", Action::Update), ("undo", Action::Undo)].into_iter().filter(|(word, _)| offers(word)).map(|(_, action)| action).collect();
+        }
+        shelf
     }
 
     /// Starts an update to the version the caller was shown, or with none takes the last one back. The helper

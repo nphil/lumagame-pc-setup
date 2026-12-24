@@ -21,7 +21,7 @@ use windows_sys::Win32::System::RemoteDesktop::{WTS_SESSION_INFOW, WTSActive, WT
 use windows_sys::Win32::System::Threading::{
     BELOW_NORMAL_PRIORITY_CLASS, CREATE_NO_WINDOW, CREATE_SUSPENDED, CREATE_UNICODE_ENVIRONMENT, CreateProcessAsUserW, DeleteProcThreadAttributeList,
     EXTENDED_STARTUPINFO_PRESENT, GetExitCodeProcess, InitializeProcThreadAttributeList, PROC_THREAD_ATTRIBUTE_HANDLE_LIST, PROCESS_INFORMATION, ResumeThread,
-    STARTF_USESTDHANDLES, STARTUPINFOEXW, TerminateProcess, UpdateProcThreadAttribute, WaitForSingleObject,
+    STARTF_USESTDHANDLES, STARTUPINFOEXW, STARTUPINFOW, TerminateProcess, UpdateProcThreadAttribute, WaitForSingleObject,
 };
 
 use super::sys::{self, Handle};
@@ -37,7 +37,7 @@ fn check(ok: i32) -> io::Result<()> {
 pub struct SignedIn(Handle);
 
 /// The session of `account`, the one at the screen before another.
-fn session_of(account: &str) -> Option<u32> {
+pub(super) fn session_of(account: &str) -> Option<u32> {
     let mut sessions: *mut WTS_SESSION_INFOW = null_mut();
     let mut count = 0;
     // SAFETY: on success the list has `count` entries until it is freed below.
@@ -178,6 +178,42 @@ impl Player for SignedIn {
         check(unsafe { ImpersonateLoggedOnUser(self.0.0) })?;
         let _reverts = Reverts;
         work()
+    }
+
+    fn start(&self, program: &Path, args: &[String]) -> io::Result<()> {
+        let application = sys::wide(program);
+        let mut command = quoted(&program.to_string_lossy());
+        for argument in args {
+            command.push(' ');
+            command.push_str(&quoted(argument));
+        }
+        let mut command = sys::wide(command);
+        let folder = program.parent().map(sys::wide);
+        let environment = self.environment(&[])?;
+        let mut desktop = sys::wide(r"winsta0\default");
+        // SAFETY: zero is the empty value of both structures.
+        let (mut startup, mut started): (STARTUPINFOW, PROCESS_INFORMATION) = unsafe { (std::mem::zeroed(), std::mem::zeroed()) };
+        startup.cb = size_of::<STARTUPINFOW>() as u32;
+        startup.lpDesktop = desktop.as_mut_ptr();
+        // SAFETY: every string is NUL-terminated and outlives the call; no handle is inherited, and those in
+        // `started` are closed below.
+        check(unsafe {
+            CreateProcessAsUserW(
+                self.0.0,
+                application.as_ptr(),
+                command.as_mut_ptr(),
+                null(),
+                null(),
+                0,
+                CREATE_UNICODE_ENVIRONMENT,
+                environment.as_ptr().cast(),
+                folder.as_ref().map_or(null(), |f| f.as_ptr()),
+                &startup,
+                &mut started,
+            )
+        })?;
+        drop((Handle(started.hProcess), Handle(started.hThread)));
+        Ok(())
     }
 
     fn run(&self, program: &Path, args: &[String], env: &[(String, String)], line: &mut dyn FnMut(&str)) -> io::Result<u32> {

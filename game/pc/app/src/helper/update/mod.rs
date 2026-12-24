@@ -45,6 +45,9 @@ pub struct Status {
 pub struct UnderWay {
     pub part: String,
     pub progress: Progress,
+    /// The version before is being put back.
+    #[serde(default)]
+    pub undo: bool,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
@@ -195,7 +198,7 @@ impl Run {
     }
 }
 
-fn played(system: &dyn System) -> bool {
+pub(super) fn played(system: &dyn System) -> bool {
     system.playing() || punktfunk::status(system).is_ok_and(|s| s.playing.is_some() || s.stream.is_some())
 }
 
@@ -297,7 +300,7 @@ impl Updates {
         }
         let state = lock(&self.state);
         Status {
-            running: state.running.as_ref().map(|r| UnderWay { part: r.part.clone(), progress: lock(&self.progress).clone() }),
+            running: state.running.as_ref().map(|r| UnderWay { part: r.part.clone(), progress: lock(&self.progress).clone(), undo: r.undo }),
             failed: state.failed.clone(),
             finished: state.finished.clone(),
             kept: state.kept.iter().map(|(part, k)| (part.clone(), k.version.clone())).collect(),
@@ -415,7 +418,7 @@ fn fetch(run: &Run, offer: &Offer, to: &Path) -> Result<(), String> {
 }
 
 /// A file, or everything in a folder, in bytes.
-fn size_of_all(path: &Path) -> u64 {
+pub(super) fn size_of_all(path: &Path) -> u64 {
     match fs::symlink_metadata(path) {
         Ok(found) if found.is_dir() => fs::read_dir(path).map_or(0, |entries| entries.filter_map(Result::ok).map(|e| size_of_all(&e.path())).sum()),
         Ok(found) => found.len(),

@@ -11,8 +11,9 @@ use std::sync::{Arc, Mutex};
 use serde_json::{Value, json};
 
 use crate::app::{App, Machine};
-use crate::helper::{Jobs, Player, System};
+use crate::helper::{Client, Jobs, Player, System};
 use crate::parts::{Known, Remembered};
+use crate::shelf::Drive;
 use crate::store::{self, Journal, Undo};
 use crate::types::*;
 use crate::versions::Fetch;
@@ -176,6 +177,15 @@ impl System for FakeSystem {
     fn free_space(&self, _: &Path) -> Option<u64> {
         None
     }
+    fn steam(&self) -> Option<PathBuf> {
+        None
+    }
+    fn steam_client(&self) -> Client {
+        Client::Closed
+    }
+    fn volume(&self, _: &Path) -> Option<Drive> {
+        None
+    }
     fn keep_awake(&self) -> Box<dyn Any> {
         Box::new(())
     }
@@ -281,7 +291,7 @@ impl Bed {
     }
 }
 
-/// A helper that knows which devices are paired and nothing else; `None` does not answer at all.
+/// A helper that knows which devices are paired, with an empty shelf, and nothing else.
 #[cfg(test)]
 #[derive(Clone, Default)]
 pub struct PairedHelper(pub Arc<Mutex<Option<Vec<String>>>>);
@@ -291,6 +301,7 @@ impl crate::helper::Helper for PairedHelper {
     fn ask(&self, job: &crate::helper::Job) -> Result<Value, String> {
         match (job, &*self.0.lock().unwrap()) {
             (crate::helper::Job::Paired {}, Some(devices)) => Ok(json!(devices)),
+            (crate::helper::Job::Shelf {}, _) => Ok(json!({})),
             _ => Err("The helper does not answer.".into()),
         }
     }

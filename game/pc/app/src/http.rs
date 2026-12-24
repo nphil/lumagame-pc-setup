@@ -522,9 +522,15 @@ EvB+7Q1miLvza2gZv7wjhE2XSkEGaWsv
         assert_eq!(ask(at, &cert, &now), "", "no certificate, no answer");
         assert_eq!(as_who(at, &tv, &request("GET /api/v1/now", "Authorization: Bearer nothing\r\n")), "HTTP/1.1 401", "a token is all that counts");
         assert_eq!(as_who(at, &stranger, &request("GET /api/v1/now", &format!("Authorization: Bearer {token}\r\n"))), "HTTP/1.1 200");
-        for other in ["GET /api/v1/parts", "GET /", "POST /api/v1/now", "GET /first/code"] {
+        for other in ["GET /api/v1/parts", "GET /", "POST /api/v1/now", "GET /first/code", "POST /api/v1/shelf/steam:1/format", "POST /api/v1/parts/frames/off"] {
             assert_eq!(as_who(at, &tv, &request(other, "")), "HTTP/1.1 404", "{other}");
         }
+        // The shelf and the jobs on a game, for a paired TV alone.
+        assert_eq!(as_who(at, &tv, &request("GET /api/v1/shelf", "")), "HTTP/1.1 200");
+        let update = request("POST /api/v1/shelf/steam%3A1/update", "Content-Length: 0\r\n");
+        assert_eq!(as_who(at, &tv, &update), "HTTP/1.1 409", "it reaches the job, which has no Steam here");
+        assert_eq!(as_who(at, &stranger, &update), "HTTP/1.1 401");
+        assert_eq!(as_who(at, &stranger, &request("GET /api/v1/shelf", "")), "HTTP/1.1 401");
         assert_eq!(as_who(page_at, &tv, &now), "HTTP/1.1 401", "the page's port does not ask for a certificate");
 
         stop.send(true).unwrap();

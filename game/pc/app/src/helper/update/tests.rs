@@ -19,6 +19,10 @@ pub struct Stage {
     pub awake: AtomicUsize,
     pub later: AtomicU64,
     pub replaced: Mutex<Vec<PathBuf>>,
+    /// Where the made-up Steam is, whether it runs, and what it was started with.
+    pub steam: Mutex<Option<PathBuf>>,
+    pub client: Mutex<crate::helper::Client>,
+    pub started: Mutex<Vec<String>>,
     /// The step that fails.
     broken: Mutex<Option<&'static str>>,
     /// The step at which somebody starts to play.
@@ -44,6 +48,13 @@ impl Stage {
 impl Player for Arc<Stage> {
     fn act(&self, work: &mut dyn FnMut() -> std::io::Result<()>) -> std::io::Result<()> {
         work()
+    }
+
+    /// As Steam does: told to shut down it is gone, started it is there.
+    fn start(&self, _: &Path, args: &[String]) -> std::io::Result<()> {
+        lock(&self.started).push(args.join(" "));
+        *lock(&self.client) = if args == ["-shutdown"] { crate::helper::Client::Closed } else { crate::helper::Client::Open };
+        Ok(())
     }
 
     fn run(&self, program: &Path, args: &[String], env: &[(String, String)], line: &mut dyn FnMut(&str)) -> std::io::Result<u32> {
