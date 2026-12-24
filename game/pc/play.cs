@@ -29,11 +29,9 @@ class Play : Form {
     /// Punktfunk takes what ends sooner for a launcher that handed over, and waits for a game that is not coming.
     static readonly TimeSpan Counts = TimeSpan.FromSeconds(7);
     /// The TV's screen arrives first and becomes the main one a second later. The picture for the TV begins another second after that, and does not
-    /// when a game changes the screen's mode meanwhile, as one does that has the screen to itself: that one waits longer. One that was there before
-    /// and is a window like any other changes nothing of the screen, and comes as soon as that is the main one.
+    /// when a game changes the screen's mode meanwhile, so a game comes there once it has begun. Should Punktfunk not say when, these are long
+    /// enough: for a game in a window, and for one that has the screen to itself.
     static readonly TimeSpan Arriving = TimeSpan.FromSeconds(2), Streams = TimeSpan.FromSeconds(4), NotComing = TimeSpan.FromSeconds(10);
-    /// A game is halted this long after the last change of screens, when it has turned to the one it is on now, and this long after the TV left at most.
-    static readonly TimeSpan Turns = TimeSpan.FromSeconds(1), AtMost = TimeSpan.FromSeconds(6);
     /// To look for the game's window takes 5 ms: every second until it is there and for this long after a change of screens, when a game may
     /// move by itself, and from then on once in this time, for a launcher whose window gives way to the game's.
     static readonly TimeSpan Again = TimeSpan.FromSeconds(5);
@@ -50,6 +48,12 @@ class Play : Form {
     bool tv, left, away, placed;
     /// The TV's screen is there, which it is for three seconds longer than the TV looks (setup.ps1), and the TV has looked since it came.
     bool screen, streamed;
+    /// Runs while a game turns to the screen it stepped aside to: halted sooner it would stand in the middle of that.
+    readonly System.Windows.Forms.Timer turns = new System.Windows.Forms.Timer { Interval = 1000 };
+    /// Blinks in a corner of the TV's screen, black on black, until its pictures go out: Windows draws a screen only when something on it changes, and
+    /// Punktfunk starts all over when none came within 1.5 s. A game that stepped aside is not on it yet. Slower than the TV's `Flow` (start.rs).
+    Black dot;
+    readonly System.Windows.Forms.Timer blinks = new System.Windows.Forms.Timer { Interval = 100 };
     readonly Pad pad = new Pad();
     /// Never seen. The window that stands beside a game belongs to it until the TV is to see the screen.
     readonly Form holder = new Form();
@@ -76,10 +80,12 @@ class Play : Form {
         since = changed = Native.Awake();
         Native.WTSRegisterSessionNotification(Handle, 0);
         second.Tick += delegate { Look(); };
+        turns.Tick += delegate { turns.Stop(); Look(); };
+        blinks.Tick += delegate { Blink(); };
         second.Start();
         game.Ended += delegate { BeginInvoke(new Action(Look)); };
         Rest.Tell(Rest.Plays, IntPtr.Zero);
-        Host.Listen(() => screen, streams => BeginInvoke(new Action(() => Said(streams))));
+        Host.Listen(() => !screen ? 0 : streamed ? 500 : 200, streams => BeginInvoke(new Action(() => Said(streams))));
     }
 
     protected override bool ShowWithoutActivation { get { return true; } }
@@ -120,24 +126,34 @@ class Play : Form {
         changed = Native.Awake();
         placed = false;
         bool now = Rest.TvIsThere();
-        if (now != screen) {
-            screen = now;
-            streamed = false;
-            if (now != tv) {
-                TvIs(now, now ? "the TV is there" : "the TV is gone");
-                return;
-            }
-        }
-        Look();   // it may be the main one now
+        if (now == screen) return;
+        screen = now;
+        streamed = false;
+        if (now != tv) TvIs(now, now ? "the TV is there" : "the TV is gone");
     }
 
-    /// Whether anybody looks at the stream, once a second while the TV's screen is there.
+    /// Whether pictures go to the TV, asked for as long as its screen is there.
     void Said(bool streams) {
         if (!screen) return;
+        bool begins = streams && !streamed;
         streamed |= streams;
-        if (streams == tv || !streamed) return;
-        TvIs(streams, streams ? "the TV looks again" : "the TV leaves");
-        if (!streams) game.Leave();   // silent by now, and without what makes it smooth
+        if (streams != tv && streamed) {
+            if (!streams && game.StepAside()) turns.Start();
+            TvIs(streams, streams ? "the TV looks again" : "the TV leaves");
+        } else if (begins) Look();
+    }
+
+    void Blink() {
+        var its = Native.Screens().Find(s => s.Tv).At;
+        if (tv && !streamed && Native.Awake() - since < Streams) {
+            if (dot == null) dot = new Black();
+            dot.BackColor = dot.BackColor == Color.Black ? Color.FromArgb(1, 1, 1) : Color.Black;
+            dot.Over(new Rectangle(its.Location, new Size(8, 8)), "", IntPtr.Zero);
+            return;
+        }
+        blinks.Stop();
+        if (dot != null) dot.Close();
+        dot = null;
     }
 
     void TvIs(bool now, string how) {
@@ -146,6 +162,7 @@ class Play : Form {
         left = true;
         placed = false;
         since = changed = Native.Awake();
+        blinks.Enabled = now && !streamed;
         Stand(false);   // when it comes the game is shown first
         Alone();
         Look();
@@ -201,15 +218,15 @@ class Play : Form {
         bool here = Native.WTSGetActiveConsoleSessionId() == session;
         if (here == away) {
             away = !here;
-            since = changed = now;
+            since = now;
             Alone();
         }
-        bool opens = tv && now - since < Streams && game.HasScreen;
-        if (here && (tv || !left) && !opens) game.GoOn(); else game.Wait(now - changed >= Turns || now - since >= AtMost);
+        bool opens = tv && !streamed && now - since < (game.HasScreen ? Streams : Arriving);
+        if (here && (tv || !left) && !(opens && game.HasScreen)) game.GoOn(); else game.Wait(!turns.Enabled);
         if (away) {
             if (now - since > Taken) game.Close();
         } else if (tv) {
-            if (opens || now - since < Arriving && !(game.IsAWindow && Native.Screens().Find(s => s.Tv).At.Location.IsEmpty)) return;
+            if (opens) return;
             game.IsHeardAlone();   // every second: what starts beside the game is heard until it is looked at
             if (placed && game.Settled && now - changed > Again && now - looked < Again && game.IsInFront) return;
             looked = now;
@@ -464,9 +481,10 @@ class Game {
         if (window == IntPtr.Zero || tv.IsEmpty) return false;
         var at = Native.At(window);
         bool there = tv.Contains(at.X + at.Width / 2, at.Y + at.Height / 2);
-        Fills = there && at.Width * 10 >= tv.Width * 9 && at.Height * 10 >= tv.Height * 9;
+        Fills = there && Covers(Rectangle.Intersect(at, tv), tv);
+        bool askew = there && !Fills && Covers(at, tv);
         var front = Native.GetForegroundWindow();
-        if (anew || window != Window || !there || Fills && !own.Contains(front)) {
+        if (anew || window != Window || !there || askew || Fills && !own.Contains(front)) {
             if (window != Window) small = Native.Awake();
             Window = window;
             Front(window, tv);
@@ -482,6 +500,9 @@ class Game {
         if (Fills && front == window) Native.KeepPointer(tv);
         return isIt;
     }
+
+    /// As large as the TV's screen, or nearly.
+    static bool Covers(Rectangle one, Rectangle tv) { return one.Width * 10 >= tv.Width * 9 && one.Height * 10 >= tv.Height * 9; }
 
     void IsThere(int id) {
         WasThere = true;
@@ -517,8 +538,6 @@ class Game {
     /// Windows keeps such a window above all others.
     public bool HasScreen { get { return Native.IsOnTop(Window); } }
 
-    public bool IsAWindow { get { return Window != IntPtr.Zero && !HasScreen && !Native.IsIconic(Window); } }
-
     public bool IsInFront { get { return Native.GetForegroundWindow() == Window && !Native.IsIconic(Window); } }
 
     /// Whether it takes the controller itself, as a game does in a window and a launcher does not.
@@ -529,7 +548,8 @@ class Game {
         var at = Native.At(window);
         var middle = new Point(at.X + at.Width / 2, at.Y + at.Height / 2);
         if (Native.IsIconic(window)) Native.ShowWindowAsync(window, 9);
-        else if (!tv.Contains(middle)) {   // full screen stays full screen, any other window keeps its size
+        // Full screen stays full screen, any other window keeps its size. One can also be large enough and sit askew: Satisfactory, back from a smaller screen.
+        else if (!tv.Contains(middle) || Covers(at, tv) && !Covers(Rectangle.Intersect(at, tv), tv)) {
             var from = Native.Screens().Find(s => s.At.Contains(middle)).At;
             var size = !from.IsEmpty && at.Contains(from) ? tv.Size : at.Size;
             Native.SetWindowPos(window, IntPtr.Zero, tv.X + (tv.Width - size.Width) / 2, tv.Y + (tv.Height - size.Height) / 2, size.Width, size.Height, 0x4000);
@@ -587,16 +607,20 @@ class Game {
         try { return Array.IndexOf(File.ReadAllLines(running), NameOf(command)) < 0; } catch (IOException) { return true; }
     }
 
-    /// To one of the PC's own screens, as large as it is and behind the black there. One whose screen goes while it draws on it can wait for that picture
-    /// for ever: Tiny Glade did at every fourth pause (2026-12-24).
-    public void Leave() {
+    /// To the largest of the PC's own screens, behind the black there. One that draws with Vulkan waits for its pictures on the screen it is on, and for
+    /// ever once that goes, halted or not: Tiny Glade did at every fourth pause (2026-12-24). The others get over it, and some would take the size of
+    /// the other screen and change its mode on the way back (Satisfactory, Slime Rancher 2): they stay, as does one that has the screen to itself.
+    public bool StepAside() {
+        var has = Native.Loaded(Native.OwnerOf(Window)) ?? new List<string>();
         var own = Native.Screens().FindAll(s => !s.Tv);
-        if (own.Count == 0 || HasScreen || Native.IsIconic(Window)) return;
+        if (!has.Exists(one => Regex.IsMatch(one, @"\\(nvoglv|amdvlk|igvk)[^\\]*$", RegexOptions.IgnoreCase)) || own.Count == 0 || HasScreen || Native.IsIconic(Window)) return false;
         var to = own.OrderByDescending(s => s.At.Width * s.At.Height).First().At;
+        Log.Say("it draws with Vulkan, and steps aside");
         Native.SetWindowPos(Window, IntPtr.Zero, to.X, to.Y, 0, 0, 0x4015);
+        return true;
     }
 
-    /// The TV does not show it now. It is silent at once, and stands still when `turned`, unless it may not.
+    /// The TV does not show it now. It is silent at once, and stands still when it may, and `turned` if it stepped aside.
     public void Wait(bool turned) {
         if (still) return;
         if (!quiet) {
@@ -924,21 +948,24 @@ class Running {
     public void End() { With(1, one => Native.TerminateProcess(one, 1)); }
 }
 
-/// Whether anybody looks at the stream: the one thing Punktfunk tells every account of the PC, for its icon beside the clock.
+/// What Punktfunk says of its stream to every account of the PC, for its icon beside the clock.
 static class Host {
-    public static void Listen(Func<bool> wanted, Action<bool> tell) {
+    /// Asks again after as many milliseconds as `every` says then; nothing is worth asking at 0.
+    public static void Listen(Func<int> every, Action<bool> tell) {
         ServicePointManager.SecurityProtocol = SecurityProtocolType.Tls12;   // left to itself such a program speaks what Punktfunk no longer does
         new Thread(delegate() {
             try {
-                for (;; Thread.Sleep(1000)) {
-                    bool? streams = wanted() ? Streams() : null;
+                for (;;) {
+                    int next = every();
+                    bool? streams = next == 0 ? null : Streams();
                     if (streams.HasValue) tell(streams.Value);
+                    Thread.Sleep(next == 0 ? 200 : next);
                 }
             } catch (InvalidOperationException) { }   // the game is over, and with it the window that listens
         }) { IsBackground = true }.Start();
     }
 
-    /// Nothing when it does not say: then the TV looks as long as its screen is there.
+    /// Whether pictures go to somebody, from the first one on. Nothing when it does not say.
     static bool? Streams() {
         try {
             var asked = (HttpWebRequest)WebRequest.Create(Written("mgmt-endpoint") + "/api/v1/local/summary");
@@ -947,8 +974,8 @@ static class Host {
             asked.Proxy = null;
             asked.Timeout = 2000;
             using (var answer = new StreamReader(asked.GetResponse().GetResponseStream())) {
-                var said = Regex.Match(answer.ReadToEnd(), "\"video_streaming\": *(true|false)").Groups[1].Value;
-                return said == "" ? (bool?)null : said == "true";
+                var said = Regex.Match(answer.ReadToEnd(), "\"video_streaming\": *(true|false)");
+                return said.Success ? said.Groups[1].Value == "true" : (bool?)null;
             }
         } catch (WebException) { return null; } catch (IOException) { return null; } catch (UnauthorizedAccessException) { return null; }
     }
