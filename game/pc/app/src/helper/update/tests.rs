@@ -198,9 +198,9 @@ fn nothing_starts_while_somebody_plays_or_for_a_version_that_is_not_the_newest()
     pc.stage.playing.store(true, SeqCst);
     assert_eq!(pc.ask("frames", Some("1.9.0")).unwrap_err(), "Not while somebody plays.");
 
-    // Somebody starts to play while the download is looked at.
+    // Somebody starts to play while the download comes.
     pc.stage.playing.store(false, SeqCst);
-    *lock(&pc.stage.somebody) = Some("scan");
+    *lock(&pc.stage.somebody) = Some("download");
     let status = pc.run("frames", Some("1.9.0"));
     pc.idle();
     assert_eq!(status.failed["frames"], "Somebody started to play, so nothing was changed.");
@@ -225,12 +225,10 @@ fn a_failure_in_any_step_leaves_the_one_in_use() {
     *lock(&pc.stage.free) = Some(1 << 20);
     assert!(pc.run("frames", Some("1.9.0")).failed["frames"].contains("free space"));
     *lock(&pc.stage.free) = None;
-    for step in ["scan", "unzip"] {
-        *lock(&pc.stage.broken) = Some(step);
-        assert_eq!(pc.run("frames", Some("1.9.0")).failed["frames"], format!("{step} broke"));
-        pc.idle();
-        assert_eq!(pc.library(), "version 1.8.1");
-    }
+    *lock(&pc.stage.broken) = Some("unzip");
+    assert_eq!(pc.run("frames", Some("1.9.0")).failed["frames"], "unzip broke");
+    pc.idle();
+    assert_eq!(pc.library(), "version 1.8.1");
     *lock(&pc.stage.broken) = Some("replace");
     let status = pc.run("lumagame", Some("0.1.9"));
     pc.idle();
@@ -381,7 +379,7 @@ fn a_build_gets_the_upscalers_of_the_one_in_use_and_their_licences() {
 
 #[test]
 fn this_program_is_replaced_by_a_copy_of_the_one_in_use_which_says_how_it_went() {
-    for word in ["done", "back"] {
+    for (word, said) in [("done", ""), ("back", ""), ("back", "Windows took the new version away.")] {
         let pc = pc(|_| {});
         pc.ask("lumagame", Some("0.1.9")).unwrap();
         pc.jobs.updates.wait();
@@ -394,7 +392,7 @@ fn this_program_is_replaced_by_a_copy_of_the_one_in_use_which_says_how_it_went()
         let again = Updates::open(&*pc.jobs.system);
         assert_eq!(again.status(&pc.jobs.update_run()).running.unwrap().part, "lumagame");
         assert_eq!(pc.ask("frames", Some("1.9.0")).unwrap_err(), "Another update is running.");
-        fs::write(folder.join(word), "").unwrap();
+        fs::write(folder.join(word), said).unwrap();
         let status = pc.status();
         pc.idle();
         if word == "done" {
@@ -403,7 +401,7 @@ fn this_program_is_replaced_by_a_copy_of_the_one_in_use_which_says_how_it_went()
             assert_eq!(status.finished[0].to, "0.1.9");
         } else {
             assert!(status.kept.is_empty() && status.finished.is_empty());
-            assert!(status.failed["lumagame"].contains("did not start"));
+            assert!(status.failed["lumagame"].contains(if said.is_empty() { "did not start" } else { said }));
         }
     }
     // Neither word, as after a power cut: the version that runs says it, once the replacement had its time.

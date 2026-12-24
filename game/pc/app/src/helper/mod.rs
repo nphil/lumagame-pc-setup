@@ -135,8 +135,6 @@ pub trait System: Send + Sync + 'static {
     /// What a maker's address holds, to be read as it comes (`update::net`).
     fn open(&self, url: &str) -> Result<Box<dyn Read + Send>, String>;
     fn free_space(&self, folder: &Path) -> Option<u64>;
-    /// Has Windows Defender look at a file, where it is there.
-    fn scan(&self, file: &Path) -> Result<(), String>;
     /// Keeps the PC from going to sleep until what is returned is dropped.
     fn keep_awake(&self) -> Box<dyn Any>;
     /// Whether `play.exe` runs a game, or Zelda runs without it.
@@ -150,7 +148,8 @@ pub trait System: Send + Sync + 'static {
     fn version(&self) -> String {
         crate::VERSION.into()
     }
-    /// Starts `<now> put`, which outlives this service and replaces the program.
+    /// Starts setup.ps1's `swap.ps1`, which outlives this service: it puts `next.exe` beside `now` in the program's place
+    /// and `now` back when the new one does not stay.
     fn replace(&self, now: &Path) -> Result<(), String>;
     fn now(&self) -> Millis {
         store::now_ms()
@@ -467,10 +466,9 @@ pub(crate) mod tests {
         fn free_space(&self, _: &Path) -> Option<u64> {
             *self.stage.free.lock().unwrap()
         }
-        fn scan(&self, _: &Path) -> Result<(), String> {
-            self.stage.meet("scan")
-        }
         fn keep_awake(&self) -> Box<dyn Any> {
+            // Where an update begins: whoever sits down now does so while its download comes.
+            let _ = self.stage.meet("download");
             self.stage.awake.fetch_add(1, SeqCst);
             struct Awake(Arc<Stage>);
             impl Drop for Awake {

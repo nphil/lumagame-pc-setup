@@ -37,7 +37,7 @@ export type Part = {
   checked?: number | null;
   game?: string;
   /** While an update or its undo runs. */
-  progress: { step: 'Downloading' | 'Checking' | 'Building' | 'Putting it in'; percent: number | null } | null;
+  progress: { step: 'Downloading' | 'Building' | 'Putting it in'; percent: number | null } | null;
   /** Why the last one did not work, until the next try. */
   failed: string | null;
 };

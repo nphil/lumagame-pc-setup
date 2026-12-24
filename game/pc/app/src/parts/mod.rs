@@ -81,6 +81,10 @@ pub trait Module: Sync {
     fn updates(&self) -> bool {
         false
     }
+    /// About how long an update takes, where that is worth saying.
+    fn minutes(&self) -> Option<u32> {
+        None
+    }
     fn switch(&self, _on: bool) -> Option<Switch> {
         None
     }
@@ -139,7 +143,7 @@ pub fn list(facts: &Facts, known: &mut Remembered, now: Millis) -> (Vec<Part>, b
                 newest,
                 state: if look.off { "off" } else if update { "update" } else { "ok" }.into(),
                 can: look.can.iter().copied().chain(module.updates().then_some("update")).map(String::from).collect(),
-                minutes: None,
+                minutes: module.minutes(),
                 since: known.since,
                 // What has no release list was looked at just now.
                 checked: if has_source { known.checked } else { Some(now) },

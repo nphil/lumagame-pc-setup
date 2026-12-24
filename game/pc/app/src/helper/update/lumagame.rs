@@ -1,6 +1,6 @@
-//! This program. It cannot replace itself while it runs: a copy of the one in use, `update\now.exe`, runs the
-//! new one's `setup` and puts the one in use back when the new one does not come up (`lumapc put`, win/setup.rs).
-//! What it leaves beside itself, `done` or `back`, is how the run ended.
+//! This program. It cannot replace itself while it runs: setup.ps1's `swap.ps1` puts the new one, `update\next.exe`,
+//! in its place, and a copy of the one in use, `update\now.exe`, back when the new one does not come up and stay up.
+//! What the script leaves there, `done` or `back`, is how the run ended; `back` may say why.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -11,8 +11,8 @@ use crate::types::Millis;
 
 /// What the forge's `pc-app.yml` publishes; the program lies beside it.
 pub const LIST: &str = "https://forge.invalid/pc-app/lumapc.json";
-/// Longer than the replacing and both tries of `setup` take.
-const GIVEN_UP: Millis = 5 * 60_000;
+/// Longer than the replacing, the minute the new one has to stay and putting the old one back take.
+const GIVEN_UP: Millis = 8 * 60_000;
 
 pub struct LumaGame;
 
@@ -40,14 +40,15 @@ fn replace(run: &Run, next: impl FnOnce(&Path) -> std::io::Result<()>) -> Result
 /// How the replacement ended, once it has: where the version before is kept now.
 pub(super) fn settle(run: &Run, wanted: &str, undo: bool, since: Millis) -> Option<Result<Option<PathBuf>, String>> {
     let folder = run.folder();
-    let back = folder.join("back").exists();
+    let back = fs::read_to_string(folder.join("back")).ok();
     let done = folder.join("done").exists();
     // Without a word from the replacement, such as after a power cut, the version that runs says it.
-    if !back && !done && run.system.now().saturating_sub(since) < GIVEN_UP {
+    if back.is_none() && !done && run.system.now().saturating_sub(since) < GIVEN_UP {
         return None;
     }
-    if back || (!done && run.system.version() != wanted) {
-        return Some(Err("The new version did not start, so the one before stays.".into()));
+    if back.is_some() || (!done && run.system.version() != wanted) {
+        let why = back.filter(|why| !why.is_empty()).unwrap_or_else(|| "The new version did not start, so the one before stays.".into());
+        return Some(Err(why));
     }
     Some(if undo {
         Ok(None)

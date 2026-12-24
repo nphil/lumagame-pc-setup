@@ -12,13 +12,12 @@ use windows_sys::Win32::Foundation::INVALID_HANDLE_VALUE;
 use windows_sys::Win32::Storage::FileSystem::{GetDiskFreeSpaceExW, GetFileVersionInfoSizeW, GetFileVersionInfoW, VS_FIXEDFILEINFO, VerQueryValueW};
 use windows_sys::Win32::System::Diagnostics::ToolHelp::{CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW, TH32CS_SNAPPROCESS};
 use windows_sys::Win32::System::Power::{ES_CONTINUOUS, ES_SYSTEM_REQUIRED, SetThreadExecutionState};
-use windows_sys::Win32::System::Threading::{CREATE_NEW_PROCESS_GROUP, CREATE_NO_WINDOW, DETACHED_PROCESS};
+use windows_sys::Win32::System::Threading::{CREATE_NEW_PROCESS_GROUP, CREATE_NO_WINDOW};
 
 use super::player::SignedIn;
 use super::{nvapi, sys};
 use crate::helper::update::net;
 use crate::helper::{Player, System, loopback};
-use crate::store::log;
 
 /// The account games are played in (docs/lumagame/pc-setup.md).
 const PLAYER: &str = "Game";
@@ -124,30 +123,6 @@ impl System for WinSystem {
         (unsafe { GetDiskFreeSpaceExW(folder.as_ptr(), &mut free, null_mut(), null_mut()) } != 0).then_some(free)
     }
 
-    fn scan(&self, file: &Path) -> Result<(), String> {
-        let defender = windows_folder("ProgramFiles", r"C:\Program Files").join(r"Windows Defender\MpCmdRun.exe");
-        if !defender.is_file() {
-            return Ok(());
-        }
-        let out = Command::new(defender)
-            .args(["-Scan", "-ScanType", "3", "-File"])
-            .arg(file)
-            .arg("-DisableRemediation")
-            .creation_flags(CREATE_NO_WINDOW)
-            .output()
-            .map_err(|e| format!("Windows Defender did not start: {e}."))?;
-        if out.status.success() {
-            return Ok(());
-        }
-        let said = String::from_utf8_lossy(&out.stdout);
-        // Where Defender is switched off, the scan itself fails and there is nothing to go by.
-        if said.contains("Failed with hr") && !said.contains("Threat") && !said.contains("found ") {
-            log(&format!("Windows Defender could not look at the download: {}", said.trim()));
-            return Ok(());
-        }
-        Err("Windows Defender did not pass the download.".into())
-    }
-
     fn keep_awake(&self) -> Box<dyn Any> {
         // SAFETY: flags only.
         unsafe { SetThreadExecutionState(ES_CONTINUOUS | ES_SYSTEM_REQUIRED) };
@@ -192,11 +167,14 @@ impl System for WinSystem {
     }
 
     fn replace(&self, now: &Path) -> Result<(), String> {
-        let mut put = Command::new(now);
-        put.arg("put").creation_flags(DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP);
-        if let Some(folder) = now.parent() {
-            put.current_dir(folder);
-        }
-        put.spawn().map(drop).map_err(|e| format!("The new version could not be started: {e}."))
+        let cannot = |e: io::Error| format!("The new version could not be started: {e}.");
+        let folder = now.parent().ok_or("This program has no folder.")?;
+        // setup.ps1 wrote it beside the program, where only administrators write.
+        let script = self.program().map_err(cannot)?.with_file_name("swap.ps1");
+        let shell = windows_folder("SystemRoot", r"C:\Windows").join(r"System32\WindowsPowerShell\v1.0\powershell.exe");
+        let mut swap = Command::new(shell);
+        swap.args(["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "RemoteSigned", "-File"]).arg(script).arg("-Update").arg(folder);
+        swap.current_dir(folder).creation_flags(CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP);
+        swap.spawn().map(drop).map_err(cannot)
     }
 }

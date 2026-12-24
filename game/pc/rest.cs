@@ -145,6 +145,7 @@ class Rest : Form {
     void Become(Use next) {
         use = next;
         AtFullSpeed(next == Use.Playing);
+        if (next == Use.Playing) Sound.All();   // a game that lost the TV took its loudspeaker's volumes along; the PC's desktop may be next
         changed = DateTime.UtcNow;
         Settle();
         Cover();

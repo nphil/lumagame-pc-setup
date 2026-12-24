@@ -118,10 +118,6 @@ function Marks {
     $services = @('LumaGamePC', 'LumaGamePCHelper' | ForEach-Object { $s = Service $_; "$($s.Name) $($s.StartName) $($s.StartMode) $($s.PathName)" })
     ($rules + $services + "certificate $((Get-FileHash "$pc\cert.pem").Hash)" + "settings $((Get-Content -Raw "$pc\settings.json") -replace '\s')") -join "`n"
 }
-function StartMenu {
-    @(Get-ChildItem -Recurse -Force "$env:ProgramData\Microsoft\Windows\Start Menu", "$env:APPDATA\Microsoft\Windows\Start Menu" -ErrorAction SilentlyContinue |
-            ForEach-Object FullName | Sort-Object) -join "`n"
-}
 function DeviceIds($with) { @((Ask '/api/v1/devices' $with).Json.'in' | ForEach-Object id | Sort-Object) -join ' ' }
 function ChangeIds($with) { @((Ask '/api/v1/changes' $with).Json | ForEach-Object id) -join ' ' }
 
@@ -285,12 +281,16 @@ $standin = Start-Process "$work\punktfunk.exe" -ArgumentList "`"$work`"", $certi
 Must 'the stand-in for Punktfunk answers on 47990' (Until 20 { (Run $curl @('-sk', '--max-time', '5', '-H', "Authorization: Bearer $key", 'https://127.0.0.1:47990/api/v1/health')).Out -match '0\.49\.0' })
 
 Write-Host '== 2: setup =='
-$menu = StartMenu
-$said = Run $Exe @('setup', '--name', 'pc.test') 180
-Write-Host "$($said.Out)$($said.Err)"
-Must 'setup ends with 0' ($said.Code -eq 0)
-Must 'and says through the pipe where the app is and which certificate it has' ($said.Out -match 'is set up: https://\S+:47700' -and $said.Out -match 'Certificate fingerprint \(SHA-256\): \S')
+# As the PC gets it: setup.ps1's part for the app.
+. "$PSScriptRoot\setup-part.ps1"
+$said = SetUpByScript $Exe
+Write-Host $said
+Must 'setup.ps1 puts it in' (-not $script:wrong)
 Must 'both services run and the page answers' (Up)
+$said = Run $installed @('setup', '--name', 'pc.test')
+Must "a name more is kept: $($said.Out)$($said.Err)" ($said.Code -eq 0)
+Restart-Service LumaGamePC
+Must 'and counts after a restart' (Up)
 Must 'the program is in Program Files' (Test-Path $installed)
 Must 'the service runs as NT SERVICE\LumaGamePC' ((Service 'LumaGamePC').StartName -eq 'NT SERVICE\LumaGamePC')
 Must 'the helper is set to run as the system' ((Service 'LumaGamePCHelper').StartName -eq 'LocalSystem')
@@ -315,19 +315,21 @@ foreach ($rule in @{ Name = 'LumaGame PC'; Port = 47700 }, @{ Name = 'LumaGame P
     Must 'to the installed program only' (($found[0] | Get-NetFirewallApplicationFilter).Program -eq $installed)
     Must 'from the local subnet only' ("$(($found[0] | Get-NetFirewallAddressFilter).RemoteAddress)" -eq 'LocalSubnet')
 }
-Must 'the Start menu is as it was' ((StartMenu) -eq $menu)
+Must 'it has its entry in the Start menu' (Test-Path $menu)
 
 # A device from before the second setup, to see that it is kept.
 $window = Window
 $devices = DeviceIds $window
 Must "the window is in: $devices" ($devices)
-$said = Run $Exe @('setup') 180
-Write-Host "$($said.Out)$($said.Err)"
-Must 'a second setup ends with 0' ($said.Code -eq 0)
+# With a service stopped, setup.ps1 puts all of it in again.
+Stop-Service LumaGamePC
+$said = SetUpByScript $Exe
+Write-Host $said
+Must 'a second setup goes through' (-not $script:wrong)
 Must 'both services run again' (Up)
 Must "it changes no rule, service, certificate or setting:`n$(Marks)" ((Marks) -eq $marks)
 Must 'it keeps the devices' ((DeviceIds $window) -eq $devices)
-Must 'the Start menu is still as it was' ((StartMenu) -eq $menu)
+Must 'the Start menu entry is still there' (Test-Path $menu)
 $readers = @((Get-Acl "$pc\key.pem").Access | ForEach-Object { $_.IdentityReference.Value })
 Must "only the service may read the certificate's key: $readers" (($readers -join ',') -eq 'NT SERVICE\LumaGamePC')
 
@@ -551,19 +553,18 @@ foreach ($then in $before) {
 
 Write-Host '== 9: remove, and setup again =='
 $marks = Marks
-# Run from where it was built, so that it can delete the installed one.
-$said = Run $Exe @('remove') 180
-Write-Host "$($said.Out)$($said.Err)"
-Must 'remove ends with 0' ($said.Code -eq 0 -and $said.Out -match 'Removed')
+$said = & "$PSScriptRoot\..\setup.ps1" -RemoveApp 6>&1 | Out-String
+Write-Host $said
+Must 'setup.ps1 -RemoveApp says it is removed' ($said -match 'is removed')
 # 1060 is Windows' number for a service that does not exist.
 Must 'the services are gone' (Until 30 { (Run sc.exe @('query', 'LumaGamePC')).Code -eq 1060 -and (Run sc.exe @('query', 'LumaGamePCHelper')).Code -eq 1060 })
 Must 'the firewall rules are gone' (-not (Get-NetFirewallRule -DisplayName 'LumaGame PC*' -ErrorAction SilentlyContinue))
 Must 'the program is gone' (-not (Test-Path $installed))
 Must 'the page answers no more' ((Ask '/api/v1/now').Status -eq 0)
 foreach ($file in "$pc\devices.json", "$pc\changes.jsonl", "$pc\cert.pem", "$pc\key.pem", "$frames\MFGUnlocker.dll") { Must "$file stays" (Test-Path $file) }
-$said = Run $Exe @('setup') 180
-Write-Host "$($said.Out)$($said.Err)"
-Must 'setup installs it again' ($said.Code -eq 0 -and (Up))
+$said = SetUpByScript $Exe
+Write-Host $said
+Must 'setup installs it again' (-not $script:wrong -and (Up))
 Must "as it was, with the same certificate:`n$(Marks)" ((Marks) -eq $marks)
 Must 'and finds the devices again' ((DeviceIds $window) -eq $devices)
 Must 'and the changes' ((ChangeIds $window) -eq $changes)
@@ -575,10 +576,54 @@ Write-Host "$($said.Out)$($said.Err)"
 Must 'open --print ends with 0' ($said.Code -eq 0)
 $lines = @($said.Out -split '\r?\n' | Where-Object { $_ })
 Must 'it would start Edge' ($lines[0] -like '*\msedge.exe')
-$app = @($lines | Where-Object { $_ -match '^--app=https://localhost:47700/first/[^/\s]+$' })
-Must 'at an address with a code' ($app.Count -eq 1)
+$address = @($lines | Where-Object { $_ -match '^--app=https://localhost:47700/first/[^/\s]+$' })
+Must 'at an address with a code' ($address.Count -eq 1)
 Must "with the PC's own profile and certificate key" ((@($lines | Where-Object { $_ -eq "--user-data-dir=$env:LOCALAPPDATA\LumaGame\window" }).Count -eq 1) -and (@($lines | Where-Object { $_ -match '^--ignore-certificate-errors-spki-list=[A-Za-z0-9+/]{43}=$' }).Count -eq 1))
-Must 'and the code lets in' ((Ask "/first/$($app[0] -replace '^.*/first/', '')").Status -eq 303)
+Must 'and the code lets in' ((Ask "/first/$($address[0] -replace '^.*/first/', '')").Status -eq 303)
+
+# As a virus scanner takes a program away: stopped, its services removed and its file deleted.
+$take = {
+    param($installed)
+    foreach ($service in 'LumaGamePC', 'LumaGamePCHelper') { sc.exe stop $service | Out-Null; sc.exe delete $service | Out-Null }
+    for ($tick = 0; $tick -lt 60 -and (Test-Path $installed); $tick++) { Start-Sleep -Milliseconds 500; Remove-Item $installed -Force -ErrorAction SilentlyContinue }
+}
+function ServiceProcess { (Get-CimInstance Win32_Service -Filter "Name='LumaGamePC'").ProcessId }
+
+Write-Host '== 11: an update that is taken away within its first minute =='
+$update = "$helper\update"
+New-Item -ItemType Directory -Force $update | Out-Null
+Copy-Item $installed "$update\now.exe" -Force
+Copy-Item $Exe "$update\next.exe" -Force
+Remove-Item "$update\done", "$update\back" -ErrorAction SilentlyContinue
+$before = ServiceProcess
+# As the helper starts it.
+$swap = Start-Process powershell.exe "-NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File `"$(Split-Path $installed)\swap.ps1`" -Update `"$update`"" -PassThru -WindowStyle Hidden
+$null = $swap.Handle   # without it, Windows PowerShell has no exit code to give
+Must 'the new one is put in and runs' (Until 90 { (ServiceProcess) -notin 0, $before -and (Up) })
+& $take $installed
+Must 'swap.ps1 ends with 0' ($swap.WaitForExit(180000) -and $swap.ExitCode -eq 0)
+Must 'the one before runs again' ((Test-Path $installed) -and (Up))
+Must 'and says that the new one was taken away' ((Get-Content "$update\back" -Raw) -match 'took the new version away' -and -not (Test-Path "$update\done"))
+
+Write-Host '== 12: setup.ps1 says when Defender takes it =='
+Remove-App
+# Defender's answers are made up: nothing here is a thing it would take.
+function Get-MpThreatDetection { [pscustomobject]@{ ThreatID = 1; LastThreatStatusChangeTime = Get-Date; Resources = @("file:_$installed") } }
+function Get-MpThreat { [pscustomobject]@{ ThreatName = 'Trojan:Win32/Rehearsal' } }
+$taking = Start-Job -ArgumentList $installed, $take.ToString() {
+    param($installed, $take)
+    # Once setup.ps1 has it running.
+    while (-not (Test-Path $installed) -or @(Get-Service LumaGamePC, LumaGamePCHelper -ErrorAction SilentlyContinue | Where-Object Status -eq 'Running').Count -ne 2) { Start-Sleep 1 }
+    & ([scriptblock]::Create($take)) $installed
+}
+$said = SetUpByScript $Exe
+Write-Host $said
+Remove-Item function:Get-MpThreatDetection, function:Get-MpThreat
+Must 'the job took it' ((Wait-Job $taking -Timeout 60).State -eq 'Completed')
+Must "one sentence names what Defender said" ($script:wrong.Count -eq 1 -and $said -match 'Windows Defender took it away as Trojan:Win32/Rehearsal')
+Must 'and no rest of it stays' (-not (Get-Service LumaGamePC, LumaGamePCHelper -ErrorAction SilentlyContinue) -and -not (Test-Path (Split-Path $installed)) -and
+    -not (Test-Path $menu) -and -not (Get-NetFirewallRule -DisplayName 'LumaGame PC*' -ErrorAction SilentlyContinue))
+Must 'what it knows about the PC stays' (Test-Path "$pc\cert.pem")
 
 Stop-Process -Id $standin.Id -Force
 Write-Host 'All of it is so.'

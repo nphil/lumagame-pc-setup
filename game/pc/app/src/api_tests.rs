@@ -180,8 +180,8 @@ fn answers_have_the_fields_of_the_samples() {
         let (mut got, mut want) = (BTreeSet::new(), BTreeSet::new());
         shape(&get(&bed, path, &auth), "", &mut got);
         shape(&serde_json::from_str(sample).unwrap(), "", &mut want);
-        // What a later phase fills in: a part's minutes and a game's settings.
-        want.retain(|p| p != ".minutes" && !p.starts_with(".settings."));
+        // What a later phase fills in: a game's settings.
+        want.retain(|p| !p.starts_with(".settings."));
         assert_eq!(got, want, "{path}");
     }
     let games = get(&bed, "/api/v1/games", &auth);
