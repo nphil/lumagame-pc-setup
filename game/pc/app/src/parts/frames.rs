@@ -18,7 +18,7 @@ impl Module for FrameGeneration {
         "Frame generation"
     }
     fn what(&self) -> &'static str {
-        "Lets the RTX 3080 make every second picture"
+        "Nvidia's own, for Zelda and games that bring it"
     }
     fn look(&self, facts: &Facts) -> Option<Look> {
         let frames = facts.frames.as_ref()?;

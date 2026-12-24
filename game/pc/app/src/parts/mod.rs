@@ -6,6 +6,7 @@ mod driver;
 mod firmware;
 mod frames;
 mod longshot;
+mod scaling;
 mod shaders;
 mod stream;
 mod this;
@@ -31,6 +32,8 @@ pub struct Facts {
     pub shader_store: Option<bool>,
     /// The game started by Longshot and Longshot's version.
     pub longshot: Option<(String, String)>,
+    /// Lossless Scaling's, when it makes games smooth.
+    pub scaling: Option<String>,
 }
 
 #[derive(Deserialize, Default, Clone)]
@@ -79,8 +82,16 @@ pub trait Module: Sync {
     }
 }
 
-pub static ALL: [&dyn Module; 7] =
-    [&longshot::Longshot, &frames::FrameGeneration, &driver::Driver, &stream::Streaming, &shaders::ShaderStore, &this::ThisApp, &firmware::CardFirmware];
+pub static ALL: [&dyn Module; 8] = [
+    &longshot::Longshot,
+    &scaling::LosslessScaling,
+    &frames::FrameGeneration,
+    &driver::Driver,
+    &stream::Streaming,
+    &shaders::ShaderStore,
+    &this::ThisApp,
+    &firmware::CardFirmware,
+];
 
 pub fn module(id: &str) -> Option<&'static dyn Module> {
     ALL.iter().copied().find(|m| m.id() == id)
@@ -147,6 +158,7 @@ mod tests {
             frames: Some(Frames { on: false, installed: Some("1.8.1".into()) }),
             shader_store: Some(false),
             longshot: Some(("custom:z".into(), "4.3.0".into())),
+            scaling: Some("3.3.0".into()),
             firmware: None,
         }
     }
@@ -162,6 +174,7 @@ mod tests {
             seen,
             [
                 ("longshot", "update", String::new()),
+                ("scaling", "ok", String::new()),
                 ("frames", "off", "on".into()),
                 ("driver", "ok", String::new()),
                 ("stream", "ok", String::new()),

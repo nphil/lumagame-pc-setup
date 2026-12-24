@@ -61,7 +61,9 @@
       </Row>
     {/each}
   </ul>
-  <p class="quiet foot"><Icon name="shield-check" />The old version stays until the new one has started.</p>
+  {#if rows.some((p) => p.can.includes('update') || p.can.includes('undo'))}
+    <p class="quiet foot"><Icon name="shield-check" />The old version stays until the new one has started.</p>
+  {/if}
 {/if}
 
 <style>

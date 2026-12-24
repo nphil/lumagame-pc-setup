@@ -5,12 +5,15 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 
 use super::{ArtKind, System};
 use crate::types::{Millis, Stream};
 
 /// Endings of a game's id that are another way to play it.
 const WAYS: [&str; 2] = ["120", "rt"];
+/// What stands before the command of a way that Lossless Scaling makes, and then where that is (game/pc/smooth.cs).
+const SCALED: &str = "LUMAGAME_SMOOTH=";
 /// Where Punktfunk serves the pictures of its library.
 const SERVED: &str = "/api/v1/library/art/";
 /// Punktfunk notes what it encoded every 10 s while it streams.
@@ -47,12 +50,16 @@ pub struct LibGame {
     pub size: Option<Drawn>,
     /// The version of the Longshot the game is started with, when it is.
     pub longshot: Option<String>,
+    /// That of the Lossless Scaling that makes its smooth way, when one does.
+    pub scaling: Option<String>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq)]
 pub struct Drawn {
     pub wanted: [u32; 2],
-    pub drawn: [u32; 2],
+    /// Not known when only the picture says that it is smaller.
+    pub drawn: Option<[u32; 2]>,
+    pub right: bool,
 }
 
 #[derive(Deserialize)]
@@ -163,11 +170,15 @@ pub(super) fn paired(system: &dyn System) -> Result<Vec<String>, String> {
 #[derive(Deserialize)]
 struct Sizes {
     wanted: [u32; 2],
-    drawn: [u32; 2],
+    drawn: Option<[u32; 2]>,
+    state: String,
 }
 
 pub(super) fn games(system: &dyn System, titles: &[Title], chosen: &BTreeMap<String, String>) -> Vec<LibGame> {
-    let sizes: BTreeMap<String, Sizes> = system.sizes().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default();
+    let scaled = |t: &Title| t.words().iter().find_map(|w| w.strip_prefix(SCALED)).map(PathBuf::from);
+    // The same one for all.
+    let scaling = titles.iter().find_map(scaled).and_then(|p| system.file_version(&p));
+    let sizes: BTreeMap<String, Value> = system.sizes().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default();
     titles
         .iter()
         .filter(|t| t.is_game() && base_of(titles, &t.id).is_none())
@@ -180,9 +191,8 @@ pub(super) fn games(system: &dyn System, titles: &[Title], chosen: &BTreeMap<Str
                     (program.as_deref().and_then(Path::parent).map(Path::to_path_buf), program)
                 }
             };
-            let longshot = program
-                .filter(|p| file_name(p).eq_ignore_ascii_case("Longshot.exe"))
-                .and_then(|p| p.parent().map(file_name).filter(|v| v.starts_with(|c: char| c.is_ascii_digit() || c == 'v')));
+            // The program says its version itself: its launcher calls the folder of each by a number of its own.
+            let longshot = program.filter(|p| file_name(p).eq_ignore_ascii_case("Longshot.exe")).and_then(|p| system.file_version(&p));
             let ways = ways_of(titles, &t.id).unwrap_or_else(|| vec![String::new()]);
             let way = chosen.get(&t.id).filter(|w| ways.contains(w)).cloned().unwrap_or_default();
             LibGame {
@@ -195,8 +205,14 @@ pub(super) fn games(system: &dyn System, titles: &[Title], chosen: &BTreeMap<Str
                 last_played: t.stats.as_ref().map(|s| s.last_played_unix_ms).filter(|&at| at > 0),
                 ways,
                 way,
-                size: sizes.get(&t.id).map(|s| Drawn { wanted: s.wanted, drawn: s.drawn }),
+                // One note that is not understood costs that game's alone.
+                size: sizes.get(&t.id).and_then(|s| Sizes::deserialize(s).ok()).filter(|s| s.state == "right" || s.state == "small").map(|s| Drawn {
+                    wanted: s.wanted,
+                    drawn: s.drawn,
+                    right: s.state == "right",
+                }),
                 longshot,
+                scaling: titles.iter().any(|o| scaled(o).is_some() && base_of(titles, &o.id).is_some_and(|(base, _)| base == t.id)).then(|| scaling.clone()).flatten(),
             }
         })
         .collect()

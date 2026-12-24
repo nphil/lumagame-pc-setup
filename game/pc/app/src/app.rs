@@ -216,8 +216,8 @@ fn game(lib: &LibGame) -> Game {
     let size = match lib.size {
         Some(s) => Size {
             wanted: Some(s.wanted),
-            drawn: Some(s.drawn),
-            state: if s.drawn[0] >= s.wanted[0] && s.drawn[1] >= s.wanted[1] { "right" } else { "small" }.into(),
+            drawn: s.drawn,
+            state: if s.right { "right" } else { "small" }.into(),
         },
         None => Size { wanted: None, drawn: None, state: "unknown".into() },
     };
@@ -381,6 +381,7 @@ impl App {
         cached(&self.facts, young, || {
             let card = self.machine.card();
             let stream: StreamState = self.ask(Job::StreamStatus {}).unwrap_or_default();
+            let library = self.library(Duration::from_secs(60)).unwrap_or_default();
             #[derive(Deserialize)]
             struct Shader {
                 on: bool,
@@ -392,7 +393,8 @@ impl App {
                 stream: stream.version,
                 frames: self.ask::<Frames>(Job::Frames { on: None }).ok(),
                 shader_store: self.ask::<Shader>(Job::ShaderStore { on: None }).ok().map(|s| s.on),
-                longshot: self.library(Duration::from_secs(60)).unwrap_or_default().into_iter().find_map(|g| Some((g.id, g.longshot?))),
+                longshot: library.iter().find_map(|g| Some((g.id.clone(), g.longshot.clone()?))),
+                scaling: library.iter().find_map(|g| g.scaling.clone()),
             })
         })
         .unwrap_or_default()

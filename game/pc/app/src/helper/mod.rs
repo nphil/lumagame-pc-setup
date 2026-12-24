@@ -356,6 +356,7 @@ pub fn pipe_security(others: &[&str]) -> String {
 
 #[cfg(test)]
 pub(crate) mod tests {
+    use super::punktfunk::Drawn;
     use super::*;
 
     pub struct TestSystem {
@@ -380,7 +381,7 @@ pub(crate) mod tests {
             self.log.clone()
         }
         fn sizes(&self) -> Option<String> {
-            Some(r#"{"steam:1":{"wanted":[3840,2160],"drawn":[1280,720],"at":1}}"#.into())
+            Some(r#"{"steam:1":{"wanted":[3840,2160],"drawn":null,"state":"small","at":1},"custom:z":{"wanted":"not a size"}}"#.into())
         }
         fn games_folder(&self) -> PathBuf {
             self.dir.path().join("LumaGame")
@@ -393,8 +394,8 @@ pub(crate) mod tests {
             *on = set.unwrap_or(*on);
             Ok(*on)
         }
-        fn file_version(&self, _: &Path) -> Option<String> {
-            Some("1.8.1".into())
+        fn file_version(&self, path: &Path) -> Option<String> {
+            Some(if path.ends_with("Longshot.exe") { "4.3.0" } else if path.ends_with("LosslessScaling.exe") { "3.3.0" } else { "1.8.1" }.into())
         }
         fn now(&self) -> Millis {
             1000
@@ -405,8 +406,9 @@ pub(crate) mod tests {
         {"id":"steam:1","store":"steam","title":"Kena","art":{"portrait":"/api/v1/library/art/steam:1/portrait?v=1","hero":"https://example.com/x.jpg"},
          "launch":{"kind":"exec","value":"play","args":[{"name":"args","value":"steam"},{"name":"args","value":"1"},{"name":"args","value":"single"},{"name":"args","value":"/nowhere"}]},
          "stats":{"last_played_unix_ms":77}},
-        {"id":"custom:z","store":"own","title":"Zelda","art":{},"launch":{"kind":"exec","value":"play","args":[{"name":"args","value":"A=1"},{"name":"args","value":"/games/versions/4.3.0/Longshot.exe"}]}},
+        {"id":"custom:z","store":"own","title":"Zelda","art":{},"launch":{"kind":"exec","value":"play","args":[{"name":"args","value":"A=1"},{"name":"args","value":"/games/versions/542ceac2e267b5d2/Longshot.exe"}]}},
         {"id":"custom:z-120","store":"own","title":"Zelda 120","art":{}},
+        {"id":"steam:1-120","store":"steam","title":"Kena 120","art":{},"launch":{"kind":"exec","value":"play","args":[{"name":"args","value":"LUMAGAME_SMOOTH=/its/LosslessScaling.exe"},{"name":"args","value":"steam"}]}},
         {"id":"custom:big","store":"custom","title":"Big Picture","role":"launcher","art":{}},
         {"id":"custom:gone","store":"custom","title":"Hidden","hidden":true,"art":{}}
     ]"#;
@@ -556,8 +558,9 @@ pub(crate) mod tests {
         let games: Vec<LibGame> = serde_json::from_value(jobs.run(Pipe::Service, &Job::Library {}).unwrap()).unwrap();
         assert_eq!(games.iter().map(|g| g.id.as_str()).collect::<Vec<_>>(), ["steam:1", "custom:z"]);
         let (kena, zelda) = (&games[0], &games[1]);
-        assert_eq!((kena.ways.clone(), kena.last_played, kena.art.clone()), (vec!["".to_string()], Some(77), vec![ArtKind::Portrait]));
-        assert_eq!(kena.size.map(|s| s.drawn), Some([1280, 720]));
+        assert_eq!((kena.ways.clone(), kena.last_played, kena.art.clone()), (vec!["".to_string(), "120".into()], Some(77), vec![ArtKind::Portrait]));
+        assert_eq!((kena.scaling.as_deref(), zelda.scaling.as_deref()), (Some("3.3.0"), None));
+        assert_eq!((kena.size, zelda.size), (Some(Drawn { wanted: [3840, 2160], drawn: None, right: false }), None));
         assert_eq!((zelda.ways.clone(), zelda.way.as_str(), zelda.longshot.as_deref()), (vec!["".into(), "120".into()], "120", Some("4.3.0")));
     }
 

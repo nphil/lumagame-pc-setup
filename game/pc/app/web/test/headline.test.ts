@@ -56,6 +56,9 @@ test('an update the program cannot install is not offered', () => {
   const s = quiet();
   s.parts = s.parts!.map((p) => ({ ...p, can: [] }));
   assert.equal(headline(s, 'live').kind, 'well');
+  assert.equal(headline(s, 'live').sub, 'Zelda 4.3.1 is out.');
+  s.parts = s.parts.map((p) => ({ ...p, state: 'ok' }));
+  assert.equal(headline(s, 'live').sub, 'Everything is up to date.');
 });
 
 test('no button for a device that may only look', () => {

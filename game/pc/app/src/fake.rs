@@ -105,7 +105,15 @@ impl FakeSystem {
                 "stats": { "last_played_unix_ms": game.last_played.unwrap_or(0) },
             }));
             for way in game.ways.iter().filter(|w| !w.id.is_empty()) {
-                titles.push(json!({ "id": format!("{}-{}", game.id, way.id), "store": game.store, "title": game.title }));
+                let mut args = self.program(&game);
+                if game.part.is_none() {
+                    args.insert(0, format!("LUMAGAME_SMOOTH={}", self.root.join("LosslessScaling.exe").display()));
+                }
+                let args: Vec<Value> = args.into_iter().map(|value| json!({ "name": "args", "value": value })).collect();
+                titles.push(json!({
+                    "id": format!("{}-{}", game.id, way.id), "store": game.store, "title": game.title,
+                    "launch": { "kind": "exec", "value": "play", "args": args },
+                }));
             }
         }
         Value::Array(titles)
@@ -142,7 +150,7 @@ impl System for FakeSystem {
     }
     fn sizes(&self) -> Option<String> {
         let sizes: serde_json::Map<String, Value> =
-            games_fixture().into_iter().filter_map(|g| Some((g.id, json!({ "wanted": g.size.wanted?, "drawn": g.size.drawn?, "at": 0 })))).collect();
+            games_fixture().into_iter().filter_map(|g| Some((g.id, json!({ "wanted": g.size.wanted?, "drawn": g.size.drawn, "state": g.size.state, "at": 0 })))).collect();
         Some(Value::Object(sizes).to_string())
     }
     fn games_folder(&self) -> PathBuf {
@@ -156,8 +164,8 @@ impl System for FakeSystem {
         *on = set.unwrap_or(*on);
         Ok(*on)
     }
-    fn file_version(&self, _: &Path) -> Option<String> {
-        Some("1.8.1".into())
+    fn file_version(&self, path: &Path) -> Option<String> {
+        Some(if path.ends_with("Longshot.exe") { "4.3.0" } else if path.ends_with("LosslessScaling.exe") { "3.3.0" } else { "1.8.1" }.into())
     }
 }
 

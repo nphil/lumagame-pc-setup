@@ -59,7 +59,10 @@ export function headline(state: State, link: Link, mayUpdate = true): Headline {
   }
 
   if (!state.parts) return { kind: 'loading', title: 'Asking your PC', sub: 'One moment.', action: null };
-  return { kind: 'well', title: 'All is well', sub: 'Everything is up to date.', action: null };
+  // What is out and cannot be put in from here is said, and nothing is claimed to be up to date that is not.
+  const out = state.parts.filter((p) => p.state === 'update');
+  const sub = !out.length ? 'Everything is up to date.' : out.length === 1 ? `${short(out[0])} ${out[0].newest} is out.` : `Newer ones are out: ${out.map(short).join(', ')}.`;
+  return { kind: 'well', title: 'All is well', sub, action: null };
 }
 
 export type Fact = { icon: 'thermometer' | 'gauge' | 'tv' | 'memory' | 'zap'; value: string; label: string };

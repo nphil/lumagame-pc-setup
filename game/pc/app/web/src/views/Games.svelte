@@ -28,6 +28,7 @@
       return { icon: 'circle-check', text: resolution(size.drawn) === '4K' ? 'Really drawn in 4K' : `Drawn at full size, ${resolution(size.drawn)}` };
     if (size.state === 'small' && size.drawn)
       return { icon: 'warning', text: `Drawn at ${resolution(size.drawn)}${size.wanted ? `, not ${resolution(size.wanted)}` : ''}` };
+    if (size.state === 'small') return { icon: 'warning', text: 'Drawn smaller than the TV' };
     return { icon: 'clock', text: 'Not measured yet. Play it once.' };
   }
 
