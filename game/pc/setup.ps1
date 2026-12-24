@@ -600,7 +600,12 @@ if ($exe) {
     if ($Frames -eq 'off') {
         Part "games are left with the frame generation Nvidia allows them" { -not (Test-Path $library) } { Remove-Item "$resting\frames\*" -Recurse }
     } elseif ($card -and ($Frames -eq 'on' -or (Test-Path $library))) {
-        Part "games that are played alone may use Nvidia's frame generation on this $card" { (Get-FileHash $library).Hash -eq $unlockerHash } {
+        # A newer one that the app on the PC put in stays.
+        $isAtLeastPinned = {
+            $at = (Get-Item $library -ErrorAction SilentlyContinue).VersionInfo
+            $at -and [version]::new($at.FileMajorPart, $at.FileMinorPart, $at.FileBuildPart) -ge ([version]([regex]::Match($unlocker, '/v([\d.]+)/').Groups[1].Value))
+        }
+        Part "games that are played alone may use Nvidia's frame generation on this $card" $isAtLeastPinned {
             $zip = "$env:TEMP\frames.zip"
             Invoke-WebRequest $unlocker -OutFile $zip -UseBasicParsing
             Expand-Archive $zip "$env:TEMP\frames" -Force
@@ -632,6 +637,33 @@ if ($exe) {
                 Remove-Item $zip
             }
         }
+    }
+}
+
+# --- LumaGame on the PC -----------------------------------------------------------------------------------------------------------
+
+# The program that always runs and the page it serves, at home only (docs/lumagame/pc-app.md). Its own setup puts its two services in and keeps
+# who was let in; the names the page is reached by are its, too: `lumapc setup --name NAME`.
+$app = "$env:ProgramFiles\LumaGame\pc\lumapc.exe"
+$built = $From -replace '[\\/]pc$', '/pc-app'
+$newest = try { if ($built -like 'https:*') { Invoke-RestMethod "$built/lumapc.json" } else { Get-Content "$built/lumapc.json" -Raw -ErrorAction Stop | ConvertFrom-Json } } catch { }
+if ($newest) {
+    Part "LumaGame on the PC runs ($($newest.version), $($newest.commit))" {
+        (Get-FileHash $app -ErrorAction SilentlyContinue).Hash -eq $newest.sha256 -and @(Get-Service LumaGamePC, LumaGamePCHelper | Where-Object Status -eq 'Running').Count -eq 2
+    } {
+        $file = "$env:TEMP\lumapc.exe"
+        if ($built -like 'https:*') { Invoke-WebRequest "$built/lumapc.exe" -OutFile $file -UseBasicParsing } else { Copy-Item "$built/lumapc.exe" $file }
+        if ((Get-FileHash $file).Hash -ne $newest.sha256) { Remove-Item $file; throw 'the download is damaged; run this again' }
+        $said = "$env:TEMP\lumapc.txt"
+        $run = Start-Process $file 'setup' -Wait -PassThru -WindowStyle Hidden -RedirectStandardError $said
+        if ($run.ExitCode) { throw "$(Get-Content $said -Raw)".Trim() }
+        Remove-Item $file, $said
+        Start-Sleep 2
+    }
+    Part "it is in the Start menu" { Test-Path "$env:ProgramData\Microsoft\Windows\Start Menu\Programs\LumaGame.lnk" } {
+        $link = (New-Object -ComObject WScript.Shell).CreateShortcut("$env:ProgramData\Microsoft\Windows\Start Menu\Programs\LumaGame.lnk")
+        $link.TargetPath = $app; $link.Arguments = 'open'; $link.IconLocation = "$(Split-Path $app)\lumagame.ico"; $link.Description = 'LumaGame on the PC'
+        $link.Save()
     }
 }
 

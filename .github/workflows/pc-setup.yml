@@ -1,7 +1,7 @@
 name: PC setup
 
-# The one-time setup of a gaming PC (game/pc/setup.ps1), rehearsed on a disposable Windows machine. Written in LumaTV and copied by its
-# .gitea/workflows/pc-setup.yml to nphil/lumagame-pc-setup, the only place it runs.
+# The one-time setup of a gaming PC (game/pc/setup.ps1) and LumaGame on the PC (game/pc/app), rehearsed on disposable Windows machines.
+# Written in LumaTV and copied by its .gitea/workflows/pc-setup.yml to nphil/lumagame-pc-setup, the only place it runs.
 on:
   workflow_dispatch:
   push:
@@ -21,7 +21,31 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: oven-sh/setup-bun@v2
-      - run: bun install && bun run typecheck && bun test
+      - run: bun install && bun run typecheck && bun run test   # the page of the app has its own, app/web
+  app:
+    if: github.repository == 'nphil/lumagame-pc-setup'
+    runs-on: windows-2025
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: lts/*
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: game/pc/app
+      - name: Build the page
+        working-directory: game/pc/app/web
+        shell: bash
+        run: npm ci && npm run build
+      - name: Test and build the program
+        working-directory: game/pc/app
+        shell: bash
+        run: cargo test --release && cargo build --release
+      - name: Install it, try it and take it away again
+        shell: powershell   # Windows PowerShell 5.1, the one every PC has
+        run: ./game/pc/app/test.ps1 -Exe game/pc/app/target/release/lumapc.exe
   windows:
     if: github.repository == 'nphil/lumagame-pc-setup'
     runs-on: windows-2025

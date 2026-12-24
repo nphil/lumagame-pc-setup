@@ -174,7 +174,7 @@ class Play : Form {
         if (away) {
             if (now - since > Taken) game.Close();
         } else if (tv) {
-            if (opens || now - since < Arriving || placed && now - changed > Again && now - looked < Again && game.IsInFront) return;
+            if (opens || now - since < Arriving || placed && game.Settled && now - changed > Again && now - looked < Again && game.IsInFront) return;
             looked = now;
             var front = Native.GetForegroundWindow();
             if (Native.IsWord(front)) {
@@ -439,6 +439,7 @@ class Game {
         if (WasThere && loaded != true && Native.Awake() - arrived < TimeSpan.FromMinutes(1)) SeeWhatItLoaded();
         if (isIt && fit != null && front == window) fit.Look(Native.Awake() - arrived, tv);
         if (Fills && smooth != null && front == window) smooth.Look(tv);
+        if (Fills && front == window) Native.KeepPointer(tv);
         return isIt;
     }
 
@@ -467,6 +468,9 @@ class Game {
         Begin();
         Note();
     }
+
+    /// Nothing about it is still to come that a look a second brings sooner.
+    public bool Settled { get { return smooth == null || smooth.Settled; } }
 
     /// Windows keeps such a window above all others.
     public bool HasScreen { get { return Native.IsOnTop(Window); } }
@@ -527,6 +531,7 @@ class Game {
         if (program != null && MayHaveFrames) Frames.Give(program, brings, loaded);
         if (WasThere && fit != null) fit.Learn();
         if (smooth != null) Smooth.Stop();
+        Native.FreePointer();
     }
 
     /// How far its shop is with bringing it up to date, in percent; -1 while it does not.
@@ -541,6 +546,7 @@ class Game {
     public void Wait() {
         if (still) return;
         if (!quiet && smooth != null) Smooth.Stop();
+        if (!quiet) Native.FreePointer();
         if (!quiet && StandsStill()) {
             Log.Say("the game stands still");
             still = true;
@@ -559,6 +565,7 @@ class Game {
             Log.Say("the game goes on");
             foreach (var one in known) one.GoOn();
         }
+        if ((still || quiet) && smooth != null) smooth.Start();
         if (still || quiet) Slept();
         still = quiet = false;
     }

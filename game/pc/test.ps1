@@ -554,6 +554,13 @@ $made = ([xml](Get-Content 'C:\Users\Game\AppData\Local\Lossless Scaling\Setting
 Must "and makes what the screen takes, $($made.LSFG3Target) a second" ($made.FrameGeneration -eq 'LSFG4' -and [int]$made.LSFG3Target -gt 1)
 Start-Sleep 12
 Must 'it is left alone from then on' ((Open LosslessScaling).Count -eq 1 -and -not (Noted 'Lossless Scaling has ended'))
+As-Game 'tsdiscon.exe'
+Must 'nothing of it stays while the TV is away' (Until 60 { (Open LosslessScaling).Count -eq 0 })
+Must 'Punktfunk has started anew here too' (Until 60 { (Seen).seat.state -eq 'stopped' })
+& curl.exe -sSk -X POST -H "Authorization: Bearer $token" "$at/profiles/$id/wake"
+Must 'the account is back' (Until 60 { (Front) -eq $game -and (Seen).seat.state -eq 'ready' })
+Ask launch
+Must 'and it begins again as the game goes on' (Until 90 { @((Get-Content C:\Users\Game\AppData\Local\LumaGame\play.txt) -match 'Lossless Scaling has begun').Count -ge 2 })
 Ask end
 Must 'and is gone with the game' (Until 40 { (Open rehearsal).Count -eq 0 -and (Open play).Count -eq 0 -and (Open LosslessScaling).Count -eq 0 })
 Set-Content $tv $usual

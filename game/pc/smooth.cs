@@ -7,6 +7,7 @@ using System.Collections.Generic;
 using System.Drawing;
 using System.IO;
 using System.Threading;
+using Microsoft.Win32;
 
 /// Lossless Scaling beside one game.
 class Smooth {
@@ -35,13 +36,22 @@ class Smooth {
 
     public Smooth(string program) { this.program = program; }
 
+    /// It has begun, or will not.
+    public bool Settled { get { return works || tried > Tries; } }
+
     /// The one that runs in this account. While it sets itself up it starts itself a second time.
     static List<Running> Its() {
         return Native.Processes().FindAll(one => one.Name.Equals("LosslessScaling.exe", StringComparison.OrdinalIgnoreCase)).ConvertAll(one => Running.At(one.Id)).FindAll(one => one != null);
     }
 
-    /// It comes up with a window of its own, for a moment in front: before the game is the time for it.
+    /// It comes up with a window of its own, for a moment in front: before the game is the time for it, and right as one that stood still goes on.
     public void Start() {
+        tried = 0;
+        works = false;
+        Open();
+    }
+
+    void Open() {
         Stop();
         var tv = Native.Screens().Find(s => s.Tv);
         if (!tv.Tv) return;
@@ -50,7 +60,10 @@ class Smooth {
             Directory.CreateDirectory(Path.GetDirectoryName(settings));
             File.WriteAllText(settings, string.Format(Written, rate));
         } catch (IOException e) { Log.Say("Lossless Scaling's settings: " + e.Message); }
-        asked = Native.Awake();
+        // Its own window, which nobody sees, is WPF's, and WPF draws with Direct3D 9: beside a game that keeps the card busy Nvidia's driver did not
+        // come back from that (2026-12-24), so a game that was left and taken up again had no pictures made for it. This account's WPF does without.
+        using (var wpf = Registry.CurrentUser.CreateSubKey(@"Software\Microsoft\Avalon.Graphics")) wpf.SetValue("DisableHWAcceleration", 1);
+        asked = Native.Awake() - TimeSpan.FromSeconds(1);   // it knows its switch sooner than it begins
         Log.Say(Native.Start(program, "-StartMinimized") == 0 ? "Windows does not start " + program : "Lossless Scaling is to make " + rate + " a second of it");
     }
 
@@ -66,7 +79,7 @@ class Smooth {
         else if (now - asked >= Begins) {
             asked = now;
             if (++tried > Tries) Log.Say("Lossless Scaling does not begin with this game");
-            else if (its.Count == 0) Start();
+            else if (its.Count == 0) Open();
             else Native.Press(Switch);
         }
     }
