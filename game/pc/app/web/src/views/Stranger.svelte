@@ -59,6 +59,8 @@
           return;
         }
       } catch (e) {
+        // The service started again and forgot who was waiting.
+        if ((e as ApiError).status === 404) return ask();
         error = (e as ApiError).message;
       }
     }

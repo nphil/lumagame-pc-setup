@@ -43,12 +43,13 @@ Judge 'the setup'
 Start-Sleep 240
 Judge 'some minutes'
 
-# The update as the helper does it: the program in use and the new one in its own folder, run by the system.
+# The update as the helper does it: the program in use and the new one in its own folder, and swap.ps1 run by the system.
 New-Item -ItemType Directory -Force $update | Out-Null
 Copy-Item $installed "$update\now.exe" -Force
 Copy-Item $Next "$update\next.exe" -Force
-Register-ScheduledTask -TaskName lumaput -Action (New-ScheduledTaskAction -Execute "$update\now.exe" -Argument 'put') -User SYSTEM -RunLevel Highest -Force | Out-Null
-Start-ScheduledTask lumaput
+$swap = New-ScheduledTaskAction -Execute powershell.exe -Argument "-NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File `"$(Split-Path $installed)\swap.ps1`" -Update `"$update`""
+Register-ScheduledTask -TaskName lumaswap -Action $swap -User SYSTEM -RunLevel Highest -Force | Out-Null
+Start-ScheduledTask lumaswap
 for ($tick = 0; -not (Test-Path "$update\done") -and -not (Test-Path "$update\back") -and $tick -lt 300; $tick++) { Start-Sleep 1 }
 Start-Sleep 120
 Judge 'an update'

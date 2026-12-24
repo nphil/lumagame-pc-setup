@@ -236,13 +236,9 @@ impl Keys {
         self.sweep(now);
         let wanted = hash(handle);
         let found = self.asks.iter().position(|a| same(&a.handle, &wanted) && a.from == from);
-        let Some(i) = found else {
-            if self.closed(now) {
-                return Err(Refusal::Closed);
-            }
-            self.count_wrong(now);
-            return Err(Refusal::Unknown);
-        };
+        // A handle that is not known is no guess at a code (128 random bits are not guessed): a page that waited when
+        // the service started again asks with one.
+        let Some(i) = found else { return Err(Refusal::Unknown) };
         Ok(match &self.asks[i].state {
             AskState::Refused => Poll::Refused,
             AskState::Waiting if self.asks[i].until <= now => Poll::Expired,
@@ -445,13 +441,21 @@ mod tests {
     }
 
     #[test]
+    fn a_page_that_waited_over_a_restart_closes_no_door() {
+        let (_dir, mut keys) = keys();
+        for i in 0..20 {
+            assert_eq!(keys.poll("from before", HERE, i), Err(Refusal::Unknown));
+        }
+        assert!(keys.ask("Phone", "browser", HERE, 20).is_ok());
+    }
+
+    #[test]
     fn five_wrong_asks_close_the_door_for_ten_minutes() {
         let (_dir, mut keys) = keys();
         for i in 0..5 {
-            assert_eq!(keys.poll("guess", THERE, i), Err(Refusal::Unknown));
+            assert_eq!(keys.first("guess", None, i), Err(Refusal::Unknown));
         }
         assert_eq!(keys.ask("Phone", "browser", HERE, 10), Err(Refusal::Closed));
-        assert_eq!(keys.poll("guess", THERE, 10), Err(Refusal::Closed));
         assert_eq!(keys.first("x", None, 10), Err(Refusal::Closed));
         assert!(keys.ask("Phone", "browser", HERE, 5 + CLOSED_FOR).is_ok());
     }

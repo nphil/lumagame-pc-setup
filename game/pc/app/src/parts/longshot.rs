@@ -26,6 +26,10 @@ impl Module for Longshot {
     fn source(&self, _: &Facts) -> Option<Source> {
         Some(Source { url: LIST, pick: |v| v["tag_name"].as_str() })
     }
+    // Built on the PC: 4.3.1 took 3 min 42 s there, and the download comes first.
+    fn minutes(&self) -> Option<u32> {
+        Some(5)
+    }
     fn updates(&self) -> bool {
         true
     }

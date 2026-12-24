@@ -88,8 +88,8 @@ test('a running update is the headline, with its step and share and no button', 
   const s = change(quiet(), 'longshot', { progress: { step: 'Building', percent: 43 } });
   const h = headline(s, 'live');
   assert.deepEqual([h.kind, h.title, h.sub, h.action], ['updating', 'Zelda is being updated', 'Building 43\u00a0%', null]);
-  change(s, 'longshot', { progress: { step: 'Checking', percent: null } });
-  assert.equal(headline(s, 'live').sub, 'Checking');
+  change(s, 'longshot', { progress: { step: 'Putting it in', percent: null } });
+  assert.equal(headline(s, 'live').sub, 'Putting it in');
   // A game being played stays first.
   s.now!.playing = fixtures().now!.playing;
   assert.equal(headline(s, 'live').kind, 'playing');
