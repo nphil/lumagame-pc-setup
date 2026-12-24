@@ -30,6 +30,9 @@ class Play : Form {
     /// The TV's screen arrives first and becomes the main one a second later. The picture for the TV begins another second after that, and does not
     /// when a game changes the screen's mode meanwhile, as one does that has the screen to itself: that one waits longer.
     static readonly TimeSpan Arriving = TimeSpan.FromSeconds(2), Streams = TimeSpan.FromSeconds(4), NotComing = TimeSpan.FromSeconds(10);
+    /// When the TV goes, its screen does, and a game has to turn to another one. Halted while it does, it waited for its last picture for ever in one
+    /// of seven times (Tiny Glade, 2026-12-24). So it has this long after the last change of screens, and this long at most.
+    static readonly TimeSpan Turns = TimeSpan.FromSeconds(2), AtMost = TimeSpan.FromSeconds(6);
     /// To look for the game's window takes 5 ms: every second until it is there and for this long after a change of screens, when a game may
     /// move by itself, and from then on once in this time, for a launcher whose window gives way to the game's.
     static readonly TimeSpan Again = TimeSpan.FromSeconds(5);
@@ -173,11 +176,11 @@ class Play : Form {
         bool here = Native.WTSGetActiveConsoleSessionId() == session;
         if (here == away) {
             away = !here;
-            since = now;
+            since = changed = now;
             Alone();
         }
         bool opens = tv && now - since < Streams && game.HasScreen;
-        if (here && (tv || !left) && !opens) game.GoOn(); else game.Wait();
+        if (here && (tv || !left) && !opens) game.GoOn(); else game.Wait(now - changed >= Turns || now - since >= AtMost);
         if (away) {
             if (now - since > Taken) game.Close();
         } else if (tv) {
@@ -240,7 +243,8 @@ class Game {
     readonly List<Running> known = new List<Running>();
     /// All of it, and from the program on.
     readonly string command, start;
-    bool still, quiet;
+    /// Without a sound, and of these: halted, or one that may not be.
+    bool still, quiet, goesOn;
     TimeSpan began = Native.Awake(), small, asked, back, looked, woke;
     List<IntPtr> before = Native.Windows();
     IntPtr asks, answered;
@@ -556,19 +560,22 @@ class Game {
         try { return Array.IndexOf(File.ReadAllLines(running), NameOf(command)) < 0; } catch (IOException) { return true; }
     }
 
-    /// The TV does not show it now.
-    public void Wait() {
+    /// The TV does not show it now. It is silent at once, and stands still when `turned`, unless it may not.
+    public void Wait(bool turned) {
         if (still) return;
-        if (!quiet && smooth != null) Smooth.Stop();
-        if (!quiet) Native.FreePointer();
-        if (!quiet && StandsStill()) {
+        if (!quiet) {
+            if (smooth != null) Smooth.Stop();
+            Native.FreePointer();
+            goesOn = !StandsStill();
+            if (goesOn) Log.Say("the game goes on without a sound");
+            quiet = true;
+        }
+        if (turned && !goesOn) {
             Log.Say("the game stands still");
             still = true;
             foreach (var one in Live()) one.Halt();
             return;
         }
-        if (!quiet) Log.Say("the game goes on without a sound");
-        quiet = true;
         // Every second: with the TV's screen its loudspeaker is gone too, and the game goes to the PC's own.
         Sound.Mute(Live().ConvertAll(one => one.Id), true);
     }
