@@ -138,7 +138,13 @@ using System; using System.Diagnostics; using System.IO; using System.Text.Regul
 static class Game {
     static void Main(string[] args) {
         string me = Process.GetCurrentProcess().MainModule.FileName, at = Path.GetDirectoryName(me);
-        if (Path.GetFileName(me).ToLower() != "longshot.exe") { Application.Run(new Form { Text = "Ocarina of Time", WindowState = FormWindowState.Maximized }); return; }
+        if (Path.GetFileName(me).ToLower() != "longshot.exe") {
+            // Uses the processor as one that draws does: one that does not is taken for dead 15 s after it went on.
+            var draws = new Timer { Interval = 15, Enabled = true };
+            draws.Tick += delegate { for (var one = Stopwatch.StartNew(); one.ElapsedMilliseconds < 1; ) { } };
+            Application.Run(new Form { Text = "Ocarina of Time", WindowState = FormWindowState.Maximized });
+            return;
+        }
         string copy = Regex.Match(File.ReadAllText(Path.Combine(args[1], "profile.json")), "\"game\": *\"([^\"]+)\"").Groups[1].Value.Replace(@"\\", @"\").Replace(@"\\?\", ""), read;
         try { read = File.ReadAllText(copy).Trim(); } catch (Exception e) { read = e.Message; }
         File.WriteAllText(Path.Combine(at, "started.txt"), Environment.UserName + "|" + Environment.CurrentDirectory + "|" + args[0] + "|" + args[1] + "|" + read + "|" + string.Join(" ", args, 2, args.Length - 2) + "|" + Environment.GetEnvironmentVariable("LONGSHOT_CACHE"));
