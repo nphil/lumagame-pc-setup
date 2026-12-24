@@ -151,9 +151,16 @@ class Play : Form {
                 game.WithoutFrames();
                 return;
             }
+            if (tv && game.DiedWaking) {
+                Log.Say("the game did not survive its pause");
+                Show(Rest.StartsAnew, IntPtr.Zero, Native.Screens().Find(s => s.Tv).At);
+                game.StartAnew();
+                placed = false;
+                return;
+            }
             second.Stop();
             pad.IsItself();
-            Log.Say("the game is over");
+            Log.Say("the game is over" + game.How);
             Rest.Tell(Rest.Nothing, IntPtr.Zero);
             game.Clear();
             var early = Counts - (Native.Awake() - began);
@@ -176,6 +183,7 @@ class Play : Form {
         } else if (tv) {
             if (opens || now - since < Arriving || placed && game.Settled && now - changed > Again && now - looked < Again && game.IsInFront) return;
             looked = now;
+            game.IsHeardAlone();
             var front = Native.GetForegroundWindow();
             if (Native.IsWord(front)) {
                 if (front != word) Log.Say("Windows says: " + Native.TitleOf(front));
@@ -231,7 +239,7 @@ class Game {
     /// All of it, and from the program on.
     readonly string command, start;
     bool still, quiet;
-    TimeSpan began = Native.Awake(), small, asked, back, looked;
+    TimeSpan began = Native.Awake(), small, asked, back, looked, woke;
     List<IntPtr> before = Native.Windows();
     IntPtr asks, answered;
     long worked;
@@ -401,6 +409,7 @@ class Game {
                 if (child != null && child.Began >= known[i].Began) Know(p, child);
             }
         if (known.Count > before) Note();
+        foreach (var one in known) if (one.Error != 0) error = one.Error;
         known.RemoveAll(one => one.Gone);
         return known;
     }
@@ -469,6 +478,8 @@ class Game {
         Note();
     }
 
+    public void IsHeardAlone() { Sound.Only(Live().ConvertAll(one => one.Id)); }
+
     /// Nothing about it is still to come that a look a second brings sooner.
     public bool Settled { get { return smooth == null || smooth.Settled; } }
 
@@ -532,6 +543,7 @@ class Game {
         if (WasThere && fit != null) fit.Learn();
         if (smooth != null) Smooth.Stop();
         Native.FreePointer();
+        Sound.All();
     }
 
     /// How far its shop is with bringing it up to date, in percent; -1 while it does not.
@@ -572,7 +584,7 @@ class Game {
 
     /// It stood still, by itself or with the whole PC: from here on it has to show that it works.
     public void Slept() {
-        back = looked = Native.Awake();
+        back = looked = woke = Native.Awake();
         worked = known.ConvertAll(one => one.Worked).Sum();
     }
 
@@ -591,12 +603,23 @@ class Game {
         return false;
     }
 
+    uint error;
+    /// What the log says of its end.
+    public string How { get { return error == 0 ? "" : ", with the error " + error.ToString("x"); } }
+
+    /// It went down with an error within a minute of going on, as Splinter Cell does in its films. One the player ends has no such code.
+    public bool DiedWaking {
+        get { return !Closed && woke != TimeSpan.Zero && Native.Awake() - woke < TimeSpan.FromMinutes(1) && error != 0; }
+    }
+
     /// What it had not saved is lost with it. The list keeps that from happening to the same game twice.
     public void StartAnew() {
         try { File.AppendAllText(running, NameOf(command) + "\r\n"); } catch (IOException) { }
         EndAll();
         Window = IntPtr.Zero;
         WasThere = false;
+        back = woke = TimeSpan.Zero;
+        error = 0;
         Log.Say("the game is started anew");
         Begin();
         Note();
@@ -818,6 +841,13 @@ class Running {
     public override string ToString() { return Id + " " + Began; }
 
     public bool Gone { get { return Native.WaitForSingleObject(handle, 0) == 0; } }
+    /// The error of Windows' own it ended with, such as c0000005 for memory that is not its; else 0.
+    public uint Error {
+        get {
+            uint code;
+            return Gone && Native.GetExitCodeProcess(handle, out code) && code >= 0xC0000000 ? code : 0;
+        }
+    }
     /// The time it used the processor.
     public long Worked {
         get {
