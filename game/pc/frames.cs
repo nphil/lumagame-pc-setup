@@ -37,7 +37,8 @@ class Frames {
     }
 
     string At { get { return Path.Combine(Path.GetDirectoryName(program), name); } }
-    public bool IsThere { get { return name != ""; } }
+    public bool IsThere { get { return name != "" && File.Exists(At); } }
+    static bool IsLongshot(string program) { return Path.GetFileName(program).Equals("longshot-game.exe", StringComparison.OrdinalIgnoreCase); }
     /// Whether it is one of the libraries a program loaded.
     public bool IsIn(List<string> loaded) { return loaded.Exists(one => one.Equals(At, StringComparison.OrdinalIgnoreCase)); }
 
@@ -46,27 +47,30 @@ class Frames {
         if (File.Exists(library)) return;
         foreach (var line in Noted().FindAll(one => one[0].StartsWith(folder, StringComparison.OrdinalIgnoreCase))) {
             var one = new Frames(line[0], line[1]);
-            if (!one.Remove()) continue;
-            if (Path.GetFileName(line[0]).Equals("longshot-game.exe", StringComparison.OrdinalIgnoreCase))   // without them it is as its makers give it
-                foreach (var file in Directory.GetFiles(Path.GetDirectoryName(line[0]), "sl.*.dll")) File.Delete(file);
-            one.Write(null);
+            if (one.Remove()) one.Write(null);
         }
     }
 
     /// Before a start of Longshot, from the folder of its version. Its frame generation goes through Nvidia's files once they lie beside the build of
     /// the game. They are Nvidia's to give, so Longshot leaves them out, and its updates make a new folder without them. The library goes there
-    /// with them: which name Longshot loads is known.
-    public static void Complete(string folder) {
+    /// with them: which name Longshot loads is known. A start that does not want frame generation gets neither and is as its makers give it: with
+    /// both there and the choice off, its end leaves 29 faults of the card in Windows' log, and none with either alone (driver 621.47).
+    public static void Complete(string folder, bool wanted) {
         string builds = Path.Combine(folder, "builds");
         if (!File.Exists(library) || !Directory.Exists(streamline) || !Directory.Exists(builds)) return;
         foreach (var program in Directory.GetDirectories(builds).Select(at => Path.Combine(at, "longshot-game.exe")).Where(File.Exists)) {
             try {
+                var one = Of(program);
+                if (!wanted) {
+                    if (one != null) one.Remove();
+                    continue;
+                }
                 foreach (var file in Directory.GetFiles(streamline)) {
                     string its = Path.Combine(Path.GetDirectoryName(program), Path.GetFileName(file));
-                    if (!File.Exists(its) || new FileInfo(its).Length != new FileInfo(file).Length) File.Copy(file, its, true);
+                    if (!IsCopy(its, file)) File.Copy(file, its, true);
                 }
-                if (Of(program) != null) continue;
-                var one = new Frames(program, "winmm.dll");
+                one = one ?? new Frames(program, "winmm.dll");
+                if (one.name == "" || IsCopy(one.At, library)) continue;
                 one.Put();
                 one.Write(one.name);
                 Log.Say("frame generation: " + one.At);
@@ -75,14 +79,16 @@ class Frames {
         }
     }
 
+    static bool IsCopy(string at, string file) { return File.Exists(at) && new FileInfo(at).Length == new FileInfo(file).Length; }
+
     /// After the end of a game whose window was `program`'s and that `brings` frame generation: puts it there, or under its next name when the
     /// program did not load it. `loaded` is `null` when nobody saw what the program loaded: then it stays as it is.
     public static void Give(string program, bool brings, bool? loaded) {
         try {
             var one = Of(program);
-            if (!File.Exists(library) || one == null && !brings || one != null && (!one.IsThere || loaded == null)) return;
-            if (loaded == true && new FileInfo(one.At).Length == new FileInfo(library).Length) return;
-            if (one == null || loaded == false) {
+            if (!File.Exists(library) || IsLongshot(program) || one == null && !brings || one != null && (one.name == "" || loaded == null)) return;
+            if (loaded == true && IsCopy(one.At, library)) return;
+            if (one == null || loaded == false && one.IsThere) {
                 one = one ?? new Frames(program, "");
                 if (!one.Remove()) return;     // still in use: the next end sees to it, and there are never two of it
                 var names = LoadedWith(program).ToList();
@@ -91,9 +97,9 @@ class Frames {
                 order = order.Skip(order.IndexOf(one.name) + 1).ToList();
                 one.name = order.Find(name => !File.Exists(Path.Combine(Path.GetDirectoryName(program), name))) ?? "";
             }
-            if (one.IsThere) one.Put();
+            if (one.name != "") one.Put();
             one.Write(one.name);
-            Log.Say(one.IsThere ? "frame generation: " + one.At : "frame generation: no way in");
+            Log.Say(one.name != "" ? "frame generation: " + one.At : "frame generation: no way in");
         } catch (Exception e) { Log.Say("frame generation: " + e.Message); }
     }
 
@@ -104,10 +110,13 @@ class Frames {
         Write("");
     }
 
+    /// Longshot loses Nvidia's files too: it does not bring them.
     bool Remove() {
-        if (!IsThere) return true;
-        try { File.Delete(At); } catch (IOException) { return false; } catch (UnauthorizedAccessException) { return false; }
-        return true;
+        try {
+            if (IsThere) File.Delete(At);
+            if (IsLongshot(program)) foreach (var file in Directory.GetFiles(Path.GetDirectoryName(program), "sl.*.dll")) File.Delete(file);
+            return true;
+        } catch (IOException) { return false; } catch (UnauthorizedAccessException) { return false; }
     }
 
     /// Its own menu would come up at the first start, over the game, and at a key ever after: that is off (F24, which no keyboard has). Some games

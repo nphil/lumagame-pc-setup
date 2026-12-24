@@ -259,8 +259,6 @@ class Game {
     protected virtual bool MayHaveFrames { get { return true; } }
     /// What the app and the TV know it by.
     protected virtual string Id { get { return id; } }
-    /// What goes behind its program so that it draws at the TV's size.
-    protected string Behind { get; private set; }
     Fit fit;
     readonly string id;
     string Program() { return start.Substring(0, start.Length - After(start).Length).Trim(' ', '"'); }
@@ -322,10 +320,10 @@ class Game {
         before = Native.Windows();
         answered = IntPtr.Zero;
         Frames.TakeBack(Folder);
-        Frames.Complete(Folder);
+        Frames.Complete(Folder, !command.Contains(":frame_generation=0"));
         var tv = Native.Screens().Find(s => s.Tv);
         fit = new Fit(Id, Folder);
-        Behind = tv.Tv ? fit.Prepare(tv.At.Size) : "";
+        if (tv.Tv) fit.Prepare(tv.At.Size);
         Open();
     }
 
@@ -334,7 +332,7 @@ class Game {
             var set = Setting.Match(line);
             Environment.SetEnvironmentVariable(set.Groups["name"].Value, set.Groups["value"].Value);
         }
-        Run(Program(), After(start) + Behind, true);
+        Run(Program(), After(start), true);
     }
 
     protected void Run(string program, string arguments, bool isTheGame) {
@@ -641,7 +639,7 @@ class SteamGame : Game {
             Quit(TimeSpan.FromSeconds(5));
         }
         NoteWhatIsIn();
-        Run(steam, "-silent " + (number.Length > 10 ? "steam://rungameid/" + number : "-applaunch " + number + Behind), false);
+        Run(steam, "-silent " + (number.Length > 10 ? "steam://rungameid/" + number : "-applaunch " + number), false);
     }
 
     /// Steam has an administrator put in the Visual C++ a game is built on, and nobody in front of the TV is one. It goes by a list of its own,

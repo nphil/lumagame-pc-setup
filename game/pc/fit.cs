@@ -1,7 +1,9 @@
-// Has a game draw at the TV's size, and looks whether it does. Many a game picks a size of its own at its first start, spreads that over the screen
-// and says nothing: Unreal's own choice is 1280x720, Unity keeps to the screen it was on first. The picture tells: what was spread repeats at the
-// distance its own points have on the screen. The game's own settings then get the TV's size before the next start. Where they are is known for the
-// two engines most games are built with; for any other game they are among the files it wrote while it was open.
+// Has a game draw at the TV's size, and looks whether it does. Three things have one draw smaller, which is then spread over the screen without a
+// word. Windows magnifies the TV three times, so that a question of Steam's can be read from the sofa, and tells a program that knows nothing of
+// that a screen of 1280x720 (Kena, Chorus and Satisfactory, 2026-12-23): it is told the truth instead. A game keeps the size it was given once, on
+// another screen or before that truth: its settings get the TV's before each start. Where they are is known for the two engines most games are
+// built with; for any other game they are among the files it wrote while it was open. And the picture is measured: what was spread repeats at the
+// distance its own points have on the screen.
 using System;
 using System.Collections.Generic;
 using System.Drawing;
@@ -23,7 +25,11 @@ class Fit {
     static readonly Regex Settings = new Regex(@"\.(ini|cfg|conf|config|xml|json|txt|ya?ml|toml|settings|opt|prefs)$", RegexOptions.IgnoreCase);
     const int Most = 1 << 20;
     /// Folders in a profile that are no game's.
-    static readonly Regex Others = new Regex(@"\\(Temp|Packages|Microsoft|Windows|NVIDIA[^\\]*|D3DSCache|Steam|CEF|LumaGame|punktfunk|CrashDumps|CrashReportClient|npm-cache|Google|Mozilla)$", RegexOptions.IgnoreCase);
+    static readonly Regex Others = new Regex(@"\\(Temp|Packages|Microsoft|NVIDIA[^\\]*|D3DSCache|Steam|CEF|LumaGame|punktfunk|CrashDumps|CrashReportClient|npm-cache|Google|Mozilla)$", RegexOptions.IgnoreCase);
+
+    /// Where Windows keeps what the page "Compatibility" of a program's properties says, and the programs beside a game that draw no game.
+    const string layers = @"HKEY_CURRENT_USER\Software\Microsoft\Windows NT\CurrentVersion\AppCompatFlags\Layers";
+    static readonly Regex NoGame = new Regex("launch|setup|redist|install|unins|crash|config|update", RegexOptions.IgnoreCase);
 
     readonly string game, folder;
     readonly DateTime began = DateTime.UtcNow;
@@ -38,19 +44,30 @@ class Fit {
 
     // ---- before a start
 
-    /// Gives the game's own settings the TV's size, and says what else goes behind its program: only a game that has no settings yet is told that way,
-    /// as some do not listen (Kena) and one that does would never keep what its player chooses.
-    public string Prepare(Size tv) {
+    /// Has Windows tell the game the screen's true size, and gives the settings it has the TV's.
+    public void Prepare(Size tv) {
         this.tv = tv;
-        bool unreal = Directory.Exists(Path.Combine(folder, @"Engine\Binaries")), unity = File.Exists(Path.Combine(folder, "UnityPlayer.dll")), has = false;
         try {
-            foreach (string at in unreal ? OfUnreal() : unity ? OfUnity() : new string[0]) {
-                has = true;
-                if (!Noted().Any(one => Same(one, at))) Write(at, "");
+            foreach (string at in Programs(folder, 5)) {
+                string has = Registry.GetValue(layers, at, null) as string ?? "~";
+                // "The program handles that itself": one that does know about it is not changed by this.
+                if (!has.Contains("DPI")) Registry.SetValue(layers, at, has + " HIGHDPIAWARE");
             }
+            bool unreal = Directory.Exists(Path.Combine(folder, @"Engine\Binaries")), unity = File.Exists(Path.Combine(folder, "UnityPlayer.dll"));
+            foreach (string at in unreal ? OfUnreal() : unity ? OfUnity() : new string[0])
+                if (!Noted().Any(one => Same(one, at))) Write(at, "");
             foreach (var one in Noted().Where(one => one[0] == game).ToList()) Give(one[1], one[2]);
         } catch (Exception e) { Log.Say("the size: " + e.Message); }   // it starts all the same
-        return has ? "" : unreal ? string.Format(" -ResX={0} -ResY={1}", tv.Width, tv.Height) : unity ? string.Format(" -screen-width {0} -screen-height {1}", tv.Width, tv.Height) : "";
+    }
+
+    static IEnumerable<string> Programs(string at, int deep) {
+        string[] files = new string[0], folders = new string[0];
+        try {
+            files = Directory.GetFiles(at, "*.exe");
+            if (deep > 0) folders = Directory.GetDirectories(at);
+        } catch (IOException) {
+        } catch (UnauthorizedAccessException) { }
+        return files.Where(one => !NoGame.IsMatch(Path.GetFileName(one))).Concat(folders.SelectMany(one => Programs(one, deep - 1)));
     }
 
     /// `last` is the size it was given there before. When the game was drawn at that and it says another now, its player chose that.
@@ -88,9 +105,9 @@ class Fit {
                     copy.CopyFromScreen(screen.X + (screen.Width - picture.Width) / 2, screen.Y + (screen.Height - picture.Height) / 2, 0, 0, picture.Size);
                 picture.Save(Log.At("measured.png"), ImageFormat.Png);   // what was measured last, to look at when a result is odd
                 int wide;
-                double steps = Steps(picture, screen.Width, out wide);
-                if (double.IsNaN(steps) || steps > 5 && steps < 10) return;   // nothing to see, or nothing certain
-                bool right = steps <= 5;
+                double detail, steps = Steps(picture, screen.Width, out wide, out detail);
+                bool right = steps < 12;
+                if (right ? detail < 1 : steps < 16) return;                    // too little to see, or nothing certain
                 if (right) looked = Looks.Length;                               // else it looks again: some take the TV's size after their first questions
                 if (!right && small) return;
                 small = !right;
@@ -109,9 +126,10 @@ class Fit {
     static readonly int[] Widths = { 800, 1024, 1152, 1280, 1366, 1600, 1920, 2048, 2560, 2880, 3200 };
 
     /// A picture that is spread over more points has its own every so many of the screen's, and what lies between them is calculated: the bend from
-    /// point to point then repeats at that distance, all down the picture. Says how far that stands out for the width it fits best: below 5 there is
-    /// no such thing, a game of 1280 points on 3840 has 27 (Kena, 2026-12-23), Zelda in 4K 2.8. `NaN` where there is nothing to see.
-    static double Steps(Bitmap picture, int screen, out int wide) {
+    /// point to point then repeats at that distance, all down the picture. Says how far that stands out for the width it fits best: Zelda and Kena in
+    /// 4K have 3 and 9, the same two from any smaller size 23 to 330, a menu of Kena's in 720p 27. `detail` is how much the points of the middling
+    /// column bend, in shades of grey: with less than one of them the picture is too empty for a clean bill.
+    static double Steps(Bitmap picture, int screen, out int wide, out double detail) {
         double[] bend = new double[Points], step = new double[Points];
         var bits = picture.LockBits(new Rectangle(0, 0, Points + 2, picture.Height), ImageLockMode.ReadOnly, PixelFormat.Format32bppRgb);
         try {
@@ -127,7 +145,8 @@ class Fit {
             }
         } finally { picture.UnlockBits(bits); }
         wide = 0;
-        if (bend.Average() < 0.05 * picture.Height) return double.NaN;   // a loading screen, a menu on black
+        detail = bend.OrderBy(v => v).ElementAt(Points / 2) / picture.Height;
+        if (bend.Average() < 0.05 * picture.Height) return 0;   // black
         double[] bends = Repeats(bend), steps = Repeats(step);
         double most = 0;
         foreach (int one in Widths) {

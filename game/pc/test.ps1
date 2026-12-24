@@ -160,19 +160,31 @@ foreach ($one in @(
     Must "the size is found and changed in settings as $($one[0]) writes them" ((Of-Fit InSize @($one[1], $big)) -ceq $one[2])
 }
 Must 'settings that name no size stay as they are' ((Of-Fit InSize @("TextureWidth=1024`nTextureHeight=1024`nvolume=7", $big)) -ceq "TextureWidth=1024`nTextureHeight=1024`nvolume=7")
+$bought = "$env:TEMP\a game"
+$layers = 'HKCU:\Software\Microsoft\Windows NT\CurrentVersion\AppCompatFlags\Layers'
+New-Item -ItemType Directory -Force "$bought\Binaries" | Out-Null
+'game.exe', 'launcher.exe', 'Binaries\game-Shipping.exe' | ForEach-Object { Set-Content "$bought\$_" '' }
+New-Item $layers -Force | Out-Null
+New-ItemProperty $layers -Name "$bought\game.exe" -Value '~ WIN8RTM' -Force | Out-Null
+$its = [Activator]::CreateInstance($fit, [Reflection.BindingFlags]'Public,Instance', $null, [object[]]@('test:truth', $bought), $null)
+$its.Prepare((New-Object Drawing.Size 3840, 2160)); $its.Prepare((New-Object Drawing.Size 3840, 2160))
+$told = Get-ItemProperty $layers
+Must 'Windows tells a game the true size of the screen, and a launcher what it told it before' ($told."$bought\game.exe" -eq '~ WIN8RTM HIGHDPIAWARE' -and $told."$bought\Binaries\game-Shipping.exe" -eq '~ HIGHDPIAWARE' -and $null -eq $told."$bought\launcher.exe")
+Remove-Item $layers, $bought -Recurse
 $grey32 = [Drawing.Imaging.PixelFormat]::Format32bppRgb
 $chance = New-Object Random 7
 $fine = New-Object Drawing.Bitmap 1026, 24, $grey32
 for ($y = 0; $y -lt 24; $y++) { for ($x = 0; $x -lt 1026; $x++) { $grey = $chance.Next(256); $fine.SetPixel($x, $y, [Drawing.Color]::FromArgb($grey, $grey, $grey)) } }
-function Steps($picture) { $fit.GetMethod('Steps', [Reflection.BindingFlags]'NonPublic,Static').Invoke($null, [object[]]@($picture.PSObject.BaseObject, 3840, 0)) }
-Must 'a picture drawn at the size of the screen is known as that' ((Steps $fine) -le 5)
-Must 'and black says nothing' ([double]::IsNaN((Steps (New-Object Drawing.Bitmap 1026, 24, $grey32))))
+function Steps($picture) { $to = [object[]]@($picture.PSObject.BaseObject, 3840, 0, 0.0); $fit.GetMethod('Steps', [Reflection.BindingFlags]'NonPublic,Static').Invoke($null, $to); $to[3] }
+$is, $detail = Steps $fine
+Must "a picture drawn at the size of the screen is known as that ($is)" ($is -lt 12 -and $detail -ge 1)
+Must 'and black says nothing' ((Steps (New-Object Drawing.Bitmap 1026, 24, $grey32))[1] -lt 1)
 foreach ($wide in 1280, 1920, 2560, 3200) {
     $by = 3840 / $wide
     $spread = New-Object Drawing.Bitmap 1026, 24, $grey32; $draw = [Drawing.Graphics]::FromImage($spread); $draw.InterpolationMode = 'Bilinear'; $draw.PixelOffsetMode = 'Half'
     $draw.DrawImage($fine, (New-Object Drawing.RectangleF 0, 0, (1026 * $by), (24 * $by)), (New-Object Drawing.RectangleF 0, 0, 1026, 24), 'Pixel'); $draw.Dispose()
-    $is = Steps $spread
-    Must "one of $wide points that is spread over 3840 is known as that ($is)" ($is -ge 10)
+    $is = (Steps $spread)[0]
+    Must "one of $wide points that is spread over 3840 is known as that ($is)" ($is -ge 16)
 }
 function Seen { (& curl.exe -sSk -H "Authorization: Bearer $token" $at/profiles | ConvertFrom-Json) | ForEach-Object { $_ } | Where-Object display_name -eq 'Game' }
 # The states LumaGame reads (`account` in game/engines/punktfunk/src/library.rs).
@@ -433,7 +445,7 @@ Rest-Anew
 Must 'the PC runs at full speed while the TV plays' (Until 30 { (powercfg /getactivescheme) -match '8c5e7fda' })
 To-Start 'steam:400'
 Ask launch
-Must 'Steam is asked for it, in the size of the screen and without its own window' (Until 30 { (Get-Content C:\Users\Public\steam.txt -ErrorAction SilentlyContinue) -eq '-silent -applaunch 400 -ResX=1024 -ResY=768' })
+Must 'Steam is asked for it, without its own window' (Until 30 { (Get-Content C:\Users\Public\steam.txt -ErrorAction SilentlyContinue) -eq '-silent -applaunch 400' })
 Must 'the game runs' (Until 30 { (Open rehearsal).Count -eq 1 })
 $kind = if (Noted '"400" "single"') { 'single' } else { 'online' }   # the shop may have answered since the list was looked at
 Must 'it is on the TV and in front' (Until 30 { Noted 'the game is on the TV, in front' })
@@ -472,26 +484,26 @@ Ask end
 Must 'which ends' (Until 40 { (Open rehearsal).Count -eq 0 -and (Open play).Count -eq 0 -and (State) -in '', 'exited' })
 Must 'with frame generation beside it for the next time, if it is played alone' ((Test-Path "$rehearsal\version.dll") -eq ($kind -eq 'single'))
 if ($kind -eq 'single') { Must 'and without a menu of its own' ((Get-Content "$rehearsal\MFG-Unlocker\RTX40MFG-UI.ini") -contains 'ToggleKey=135') }
-# Longshot leaves Nvidia's files out: it gets them before its start. A file of that name stands in for them.
+# Longshot leaves Nvidia's files out: a way with frame generation gets them before its start. A file of that name stands in for them.
 New-Item -ItemType Directory "$frames\streamline" | Out-Null
 Set-Content "$frames\streamline\sl.interposer.dll" "Nvidia's"
 $build = "$version\builds\default"
-function Has-Frames { (Test-Path "$build\winmm.dll") -and (Test-Path "$build\sl.interposer.dll") }
-To-Start $zelda.id
-Ask launch
-Must 'Longshot runs with frame generation beside it' (Until 40 { (Open longshot-game).Count -eq 1 -and (Has-Frames) -and (State $zelda.id) -eq 'window' })
-Ask end
-Must 'and ends' (Until 40 { (Open longshot-game).Count -eq 0 -and (Open play).Count -eq 0 -and (State $zelda.id) -in '', 'exited' })
-Must 'it is on the list once for each way to play it' (Until 120 {
+Must 'Longshot is on the list once for each way to play it' (Until 120 {
     @(& curl.exe -sSk -H "Authorization: Bearer $token" $at/library | ConvertFrom-Json | ForEach-Object { $_ } | Where-Object id -like 'own-games:*').Count -eq 3
 })
+foreach ($way in '-120', '') {
+    $its = "$($zelda.id)$way"
+    To-Start $its
+    Ask launch
+    Must "Longshot runs $(if ($way) { 'with frame generation beside it' } else { 'as its makers give it, in the way that needs none' })" (Until 40 {
+        (Open longshot-game).Count -eq 1 -and (Test-Path "$build\winmm.dll") -eq [bool]$way -and (Test-Path "$build\sl.interposer.dll") -eq [bool]$way -and (State $its) -eq 'window'
+    })
+    Ask end
+    Must 'and ends' (Until 40 { (Open longshot-game).Count -eq 0 -and (Open play).Count -eq 0 -and (State $its) -in '', 'exited' })
+}
 Remove-Item C:\Users\Public\ask.txt, C:\Users\Public\steam.txt
 Remove-Item $frames -Recurse
 Stop-Process -Name steam -Force
-Ask launch
-Must 'Longshot is as its makers give it once the owner took that back' (Until 40 { (Open longshot-game).Count -eq 1 -and -not (Test-Path "$build\winmm.dll") -and -not (Test-Path "$build\sl.interposer.dll") -and (State $zelda.id) -eq 'window' })
-Ask end
-Must 'and ends once more' (Until 40 { (Open longshot-game).Count -eq 0 -and (Open play).Count -eq 0 -and (State $zelda.id) -in '', 'exited' })
 To-Start 'steam:400'
 Ask launch
 Must 'Steam is asked for it once more' (Until 30 { Test-Path C:\Users\Public\steam.txt })
