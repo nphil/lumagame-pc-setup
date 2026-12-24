@@ -155,11 +155,13 @@ pub fn setup(computer: &str, names: &[String]) -> Result<(), String> {
     let (pc, helper) = (games.join("pc"), games.join("helper"));
     folder(&pc)?;
     folder(&helper)?;
-    // The certificate's key is the service's alone: an administrator has to take it before its permissions can be set again.
+    // The certificate's key is the service's alone. An administrator has to take it to be allowed to set its permissions, and set
+    // those before its owner can be changed like that of everything else.
     let key = pc.join("key.pem");
     let kept = file(&key)?;
     if kept {
         run("takeown.exe", &["/f", &key.to_string_lossy(), "/a"])?;
+        run("icacls.exe", &[&key.to_string_lossy(), "/reset", "/l", "/q"])?;
     }
     permit(&pc, &[(SYSTEM, "F"), (ADMINS, "F"), (&account, "F")], true)?;
     permit(&helper, &[(SYSTEM, "F"), (ADMINS, "F"), (&account, "RX")], true)?;
