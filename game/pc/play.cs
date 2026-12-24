@@ -33,6 +33,8 @@ class Play : Form {
     /// To look for the game's window takes 5 ms: every second until it is there and for this long after a change of screens, when a game may
     /// move by itself, and from then on once in this time, for a launcher whose window gives way to the game's.
     static readonly TimeSpan Again = TimeSpan.FromSeconds(5);
+    /// Steam goes on without some of what an administrator was refused. When nothing came this long after the last word, it waits for good.
+    static readonly TimeSpan Refusal = TimeSpan.FromSeconds(15);
 
     readonly System.Windows.Forms.Timer second = new System.Windows.Forms.Timer { Interval = 1000 };
     /// These count the time the PC was awake: a night's sleep must not look like a night without the TV.
@@ -41,13 +43,19 @@ class Play : Form {
     readonly int session = Process.GetCurrentProcess().SessionId;
     Game game;
     /// `left`: the TV has it, or had it. A game started at the PC itself plays without one.
-    bool tv, left, away, placed, stands;
+    bool tv, left, away, placed;
     readonly Pad pad = new Pad();
+    /// Never seen. The window that stands beside a game belongs to it until the TV is to see the screen.
+    readonly Form holder = new Form();
     /// What the TV shows, in the words of `Rest`, and of which window.
     int shows;
     IntPtr of;
+    /// Windows' own word that was in front last, and when.
+    IntPtr word;
+    TimeSpan refused;
 
     public Play(bool left) {
+        Owner = holder;
         FormBorderStyle = FormBorderStyle.None;
         StartPosition = FormStartPosition.Manual;
         Opacity = 0;
@@ -78,13 +86,11 @@ class Play : Form {
     }
 
     /// Punktfunk asks every window of this program to close when the game is to end, and ends by force after ten seconds what has none. One that
-    /// has a size it takes for the game's own. So this one is there from the start, and gets a size, of one clear point, when the TV is to see the
-    /// screen. One that has an owner it would pass over, which is what ShowInTaskbar gives a window.
+    /// belongs to no other window it takes for the game's own, and has the TV show the screen. So this one is there from the start, two clear points
+    /// large, which is the least Windows makes, and stands for itself once the TV is to see the screen. (A size of nothing, as it had, is not to be
+    /// had: the TV then showed the PC's desktop from the fifth second until the game came.)
     void Stand(bool forTheGame) {
-        if (stands == forTheGame) return;
-        stands = forTheGame;
-        int size = stands ? 1 : 0;
-        Native.SetWindowPos(Handle, new IntPtr(1), 0, 0, size, size, 0x10);   // under everything
+        Owner = forTheGame ? null : holder;
     }
 
     protected override void WndProc(ref Message m) {
@@ -127,7 +133,7 @@ class Play : Form {
     void Show(int what, IntPtr window, Rectangle its) {
         Stand(true);
         if (what == shows && window == of) return;
-        if (what >= Rest.Small && window != of) Native.ToMiddle(window, its);
+        if (window != IntPtr.Zero && what != Rest.Updates && window != of) Native.ToMiddle(window, its);
         if (what == Rest.Asks) pad.IsMouse(its); else pad.IsItself();
         shows = what;
         of = window;
@@ -168,12 +174,14 @@ class Play : Form {
         if (away) {
             if (now - since > Taken) game.Close();
         } else if (tv) {
-            if (opens || now - since < Arriving || placed && now - changed > Again && now - looked < Again && game.IsInFront) return;
+            if (opens || now - since < Arriving || placed && game.Settled && now - changed > Again && now - looked < Again && game.IsInFront) return;
             looked = now;
             var front = Native.GetForegroundWindow();
             if (Native.IsWord(front)) {
-                Log.Say("Windows says: " + Native.TitleOf(front));
-                Native.Press(27);
+                if (front != word) Log.Say("Windows says: " + Native.TitleOf(front));
+                word = front;
+                refused = now;
+                Native.Press(13);
             }
             var its = Native.Screens().Find(s => s.Tv).At;
             placed = game.Show(its, !placed);
@@ -182,7 +190,8 @@ class Play : Form {
                 int updated = game.Updated();
                 if (window != IntPtr.Zero) Show(Rest.Asks, window, its);
                 else if (updated >= 0) Show(Rest.Updates, new IntPtr(updated), its);
-                else if (stands && shows != Rest.StartsAnew) Show(Rest.Soon, IntPtr.Zero, its);   // answered
+                else if (word != IntPtr.Zero && now - refused > Refusal && !game.Runs) Show(Rest.NeedsTheDesk, IntPtr.Zero, its);
+                else if (Owner == null && shows != Rest.StartsAnew) Show(Rest.Soon, IntPtr.Zero, its);   // answered
                 return;
             }
             if (!game.Fills) Show(game.LooksAtPads ? Rest.Small : Rest.Asks, game.Window, its);
@@ -235,29 +244,45 @@ class Game {
     /// Somebody ended it.
     public bool Closed { get; private set; }
     public event EventHandler Ended;
-    /// What frames.cs put beside the program of this start, if anything; the program the game's window is of, and what it was seen to have.
+    /// What frames.cs put beside the program of this start, if anything; the program the game's window is of and since when it is on the TV, and
+    /// what it was seen to have.
     protected Frames Frames { get; private set; }
     string program;
-    bool loaded;
+    int owner;
+    TimeSpan arrived;
+    bool? loaded;
     volatile bool brings;
 
     protected Game(string command) {
         this.command = command;
-        for (start = command; Setting.IsMatch(start); start = After(start)) { }
+        for (start = command; Setting.IsMatch(start); start = After(start)) {
+            var set = Setting.Match(start).Groups;
+            if (set["name"].Value == Smooth.Setting) smooth = new Smooth(set["value"].Value);
+        }
         Folder = Path.GetDirectoryName(Program()) + "\\";
+        var named = Regex.Match(command, "\"?LUMAGAME_ID=([^\" ]+)");
+        id = named.Success ? named.Groups[1].Value : Program();
     }
 
     protected string Folder { get; set; }
     protected virtual bool MayHaveFrames { get { return true; } }
+    /// What the app and the TV know it by.
+    protected virtual string Id { get { return id; } }
+    Fit fit;
+    readonly Smooth smooth;
+    readonly string id;
     string Program() { return start.Substring(0, start.Length - After(start).Length).Trim(' ', '"'); }
 
     /// `steam NUMBER KIND FOLDER` is a game of Steam's, anything else a program with its arguments.
     static Game Of(string command, string[] words) {
+        words = words.SkipWhile(word => word.StartsWith(Smooth.Setting + "=")).ToArray();
         return words[0] == "steam" ? new SteamGame(command, words) : new Game(command);
     }
 
-    /// What tells one game from another. The folder and the kind of one of Steam's can change while it is open.
+    /// What tells one game from another. That it is to be smooth is nothing it knows of, and the folder and the kind of one of Steam's can change while
+    /// it is open.
     static string NameOf(string command) {
+        if (command.TrimStart('"').StartsWith(Smooth.Setting + "=")) command = After(command);
         var steam = Regex.Match(command, "^\"?steam\"? +\"?([0-9]+)");
         return steam.Success ? "steam " + steam.Groups[1].Value : command;
     }
@@ -287,6 +312,7 @@ class Game {
             if (i == 1) one.End();    // who stands beside it goes without a word to the game
             else open.Know(one);
         }
+        Smooth.Stop();            // it may be wanted otherwise now, and with another game not at all
         if (open.known.Count == 0) return null;
         open.still = true;        // it may be: whoever stood beside it had it so when the TV was gone
         open.GoOn();
@@ -308,6 +334,11 @@ class Game {
         before = Native.Windows();
         answered = IntPtr.Zero;
         Frames.TakeBack(Folder);
+        Frames.Complete(Folder, !command.Contains(":frame_generation=0"));
+        var tv = Native.Screens().Find(s => s.Tv);
+        fit = new Fit(Id, Folder);
+        if (tv.Tv) fit.Prepare(tv.At.Size);
+        if (smooth != null) smooth.Start();
         Open();
     }
 
@@ -376,6 +407,8 @@ class Game {
 
     public virtual bool Over() { return known.TrueForAll(one => one.Gone) && Live().Count == 0; }
 
+    public bool Runs { get { return Live().Count > 0; } }
+
     List<IntPtr> Windows() {
         var numbers = Live().ConvertAll(one => one.Id);
         return Native.Windows().FindAll(window => numbers.Contains(Native.OwnerOf(window)));
@@ -403,15 +436,26 @@ class Game {
         if (now != seen) Log.Say(seen = now);
         bool isIt = Fills || there && !Native.IsAside(window) && Native.Awake() - small > Small;
         if (isIt && !WasThere) IsThere(Native.OwnerOf(window));
+        if (WasThere && loaded != true && Native.Awake() - arrived < TimeSpan.FromMinutes(1)) SeeWhatItLoaded();
+        if (isIt && fit != null && front == window) fit.Look(Native.Awake() - arrived, tv);
+        if (Fills && smooth != null && front == window) smooth.Look(tv);
         return isIt;
     }
 
     void IsThere(int id) {
         WasThere = true;
+        arrived = Native.Awake();
+        owner = id;
         program = Native.ProgramAt(id);
+        if (Frames.Of(program) == null) ThreadPool.QueueUserWorkItem(delegate { brings = Frames.Brings(Folder, 10); });
+    }
+
+    /// Windows does not always say it of a program that has only just opened its window, and some load a part of themselves later: hence again for a
+    /// minute, until the library is there.
+    void SeeWhatItLoaded() {
         var its = Frames.Of(program);
-        loaded = its != null && its.IsIn(Native.Loaded(id) ?? new List<string>());
-        if (its == null) ThreadPool.QueueUserWorkItem(delegate { brings = Frames.Brings(Folder, 10); });
+        var has = its == null ? null : Native.Loaded(owner);
+        if (has != null && has.Count > 0) loaded = its.IsIn(has);
     }
 
     /// It ended before it was on the TV, with something beside it that it does not bring itself.
@@ -423,6 +467,9 @@ class Game {
         Begin();
         Note();
     }
+
+    /// Nothing about it is still to come that a look a second brings sooner.
+    public bool Settled { get { return smooth == null || smooth.Settled; } }
 
     /// Windows keeps such a window above all others.
     public bool HasScreen { get { return Native.IsOnTop(Window); } }
@@ -479,7 +526,11 @@ class Game {
     protected virtual void ShowShop() { }
 
     /// It is over: nothing of a start that came to nothing stays open, and its files are free.
-    public virtual void Clear() { if (program != null && MayHaveFrames) Frames.Give(program, brings, loaded); }
+    public virtual void Clear() {
+        if (program != null && MayHaveFrames) Frames.Give(program, brings, loaded);
+        if (WasThere && fit != null) fit.Learn();
+        if (smooth != null) Smooth.Stop();
+    }
 
     /// How far its shop is with bringing it up to date, in percent; -1 while it does not.
     public virtual int Updated() { return -1; }
@@ -492,6 +543,7 @@ class Game {
     /// The TV does not show it now.
     public void Wait() {
         if (still) return;
+        if (!quiet && smooth != null) Smooth.Stop();
         if (!quiet && StandsStill()) {
             Log.Say("the game stands still");
             still = true;
@@ -588,6 +640,7 @@ class SteamGame : Game {
     }
 
     protected override bool MayHaveFrames { get { return mayStandStill; } }
+    protected override string Id { get { return "steam:" + number; } }
 
     static bool Guarded(string folder, int deep) {
         try {
@@ -609,25 +662,54 @@ class SteamGame : Game {
             Quit(TimeSpan.FromSeconds(5));
         }
         NoteWhatIsIn();
-        Run(steam, "-silent " + (number.Length > 10 ? "steam://rungameid/" : "-applaunch ") + number, false);
+        Run(steam, "-silent " + (number.Length > 10 ? "steam://rungameid/" + number : "-applaunch " + number), false);
     }
 
-    /// Steam has an administrator put in the Visual C++ a game is built on, and nobody in front of the TV is one. It goes by a list of its own,
-    /// which every account may write, and asks also when Windows has that one, or a newer one, from elsewhere. All since 2015 are one to Windows.
-    static void NoteWhatIsIn() {
-        const string machine = @"HKEY_LOCAL_MACHINE\SOFTWARE\WOW6432Node\", parts = @"CommonRedist\vcredist\";
+    /// What one of Steam's scripts has an administrator put in: its name on Steam's list of what is in, where that list is, and by which program.
+    static readonly Regex PutsIn = new Regex("\"(?<name>[^\"]+)\"\\s*\\{\\s*\"hasrunkey\"\\s+\"(?<list>[^\"]+)\"\\s+\"process 1\"\\s+\"(?<by>[^\"]+)\"", RegexOptions.IgnoreCase);
+
+    /// Steam has an administrator put in what a game is built on, and nobody in front of the TV is one: the start then stands still for good. It goes
+    /// by a list of its own, which every account may write, and asks also when Windows has the part, or a newer one, from elsewhere, as from the setup.
+    void NoteWhatIsIn() {
         try {
-            foreach (string brought in Directory.GetDirectories(Path.Combine(Path.GetDirectoryName(steam), @"steamapps\common\Steamworks Shared\_" + parts))) {
-                string list = machine + @"Valve\Steam\Apps\" + parts + Path.GetFileName(brought);
-                foreach (Match one in Regex.Matches(File.ReadAllText(brought + @"\installscript.vdf"), "\"((x86|x64) [^\"]*?(14[.][0-9.]+))\"")) {
-                    string name = one.Groups[1].Value;
-                    var there = Registry.GetValue(machine + @"Microsoft\VisualStudio\14.0\VC\Runtimes\" + one.Groups[2].Value, "Version", null) as string;
-                    if (there == null || new Version(there.TrimStart('v')) < new Version(one.Groups[3].Value) || Registry.GetValue(list, name, null) != null) continue;
-                    Registry.SetValue(list, name, 1);
-                    Log.Say("Windows has Visual C++ " + there + ": Steam need not put in " + name);
-                }
+            var scripts = new List<string>(Directory.GetFiles(Folder, "installscript*.vdf"));
+            foreach (string library in new[] { Path.Combine(Path.GetDirectoryName(steam), "steamapps"), Path.GetFullPath(Folder + @"..\..") }.Distinct(StringComparer.OrdinalIgnoreCase)) {
+                string brought = Path.Combine(library, @"common\Steamworks Shared\_CommonRedist");
+                if (Directory.Exists(brought)) scripts.AddRange(Directory.GetFiles(brought, "installscript*.vdf", SearchOption.AllDirectories));
             }
+            foreach (string script in scripts)
+                foreach (Match one in PutsIn.Matches(File.ReadAllText(script))) {
+                    // Steam's part of the machine's registry is the one for 32-bit programs.
+                    string name = one.Groups["name"].Value, list = Regex.Replace(one.Groups["list"].Value.Replace(@"\\", @"\"), @"^HKEY_LOCAL_MACHINE\\Software\\", @"HKEY_LOCAL_MACHINE\SOFTWARE\WOW6432Node\", RegexOptions.IgnoreCase);
+                    if (Registry.GetValue(list, name, null) != null || !WindowsHas(name, one.Groups["by"].Value.Replace(@"\\", @"\"))) continue;
+                    Registry.SetValue(list, name, 1);
+                    Log.Say("Windows has it, so Steam need not put it in: " + list.Substring(list.LastIndexOf('\\') + 1) + ", " + name);
+                }
         } catch (Exception e) { Log.Say("Steam's list: " + e.Message); }   // the game starts all the same
+    }
+
+    /// Whether Windows has what a program would put in, by that program's path. The setup sees to all of Microsoft's (setup.ps1).
+    static bool WindowsHas(string name, string by) {
+        Func<string, bool> both = file => new[] { "System32", "SysWOW64" }.All(at => File.Exists(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), at, file)));
+        const string programs = @"Microsoft\Windows\CurrentVersion\Uninstall\", machine = @"HKEY_LOCAL_MACHINE\SOFTWARE\";
+        Func<string, string, bool> entered = (x86, x64) => Registry.GetValue(machine + @"WOW6432Node\" + programs + x86, "DisplayName", null) != null && Registry.GetValue(machine + programs + x64, "DisplayName", null) != null;
+        switch (Regex.Match(by, @"vcredist\\(20[0-9]{2})\\", RegexOptions.IgnoreCase).Groups[1].Value) {
+            case "2005": return entered("{710f4c1c-cc18-4c49-8cbf-51240c89a1a2}", "{ad8a2fa1-06e7-4b0d-927d-6e54b3d31028}");
+            case "2008": return entered("{9BE518E6-ECC6-35A9-88E4-87755C07200F}", "{5FCE6D76-F5DC-37AB-B2B8-22AB8CEDB1D4}");
+            case "2010": return both("msvcr100.dll");
+            case "2012": return both("msvcr110.dll");
+            case "2013": return both("msvcr120.dll");
+        }
+        // All since 2015 are one to Windows, the newest.
+        var since = Regex.Match(name, "(x86|x64) .*?(14[.][0-9.]+)");
+        if (since.Success) {
+            var there = Registry.GetValue(machine + @"WOW6432Node\Microsoft\VisualStudio\14.0\VC\Runtimes\" + since.Groups[1].Value, "Version", null) as string;
+            return there != null && new Version(there.TrimStart('v')) >= new Version(since.Groups[2].Value);
+        }
+        if (by.EndsWith("dxsetup.exe", StringComparison.OrdinalIgnoreCase)) return both("d3dx9_43.dll") && both("xinput1_3.dll") && both("XAudio2_7.dll");
+        if (Regex.IsMatch(by, "vulkanrt", RegexOptions.IgnoreCase)) return both("vulkan-1.dll");
+        // 4 is a part of Windows. 3.5 is not, but few that list it use it (Road Redemption runs without), and a start that waits for it never comes.
+        return Regex.IsMatch(by, @"\\dotnet\\", RegexOptions.IgnoreCase);
     }
 
     protected override bool Its(Native.Entry program) {

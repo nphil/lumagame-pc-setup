@@ -11,6 +11,9 @@ function Must($what, $so) {
     # What the companion wrote of this game and of the one before, and who runs in the account.
     foreach ($log in Get-ChildItem C:\Users\Game\AppData\Local\LumaGame\*.txt -ErrorAction SilentlyContinue) { Write-Host "-- $($log.Name)"; Get-Content $log | Write-Host }
     Get-Process -IncludeUserName -ErrorAction SilentlyContinue | Where-Object UserName -like '*\Game' | ForEach-Object { Write-Host "-- runs: $($_.Id) $($_.Name) $($_.MainWindowTitle)" }
+    foreach ($key in 'Run', 'RunOnce') { foreach ($view in 'SOFTWARE', 'SOFTWARE\WOW6432Node') { $its = Get-Item "HKLM:\$view\Microsoft\Windows\CurrentVersion\$key" -ErrorAction SilentlyContinue; if ($its) { Write-Host "-- $view $key`: $($its.GetValueNames() -join ', ')" } } }
+    Write-Host "-- busy: $((Get-CimInstance Win32_PerfFormattedData_PerfProc_Process | Where-Object { $_.PercentProcessorTime -gt 3 -and $_.Name -notmatch '^(Idle|_Total)$' } | ForEach-Object { "$($_.Name) $($_.PercentProcessorTime)" }) -join ', ')"
+    if ($at) { Write-Host "-- Punktfunk: $((Seen).seat | ConvertTo-Json -Compress) $((& curl.exe -sSk -H "Authorization: Bearer $token" $at/status | ConvertFrom-Json).games | ConvertTo-Json -Compress)" }
     throw "NOT SO: $what"
 }
 function Until($seconds, [scriptblock]$so) {
@@ -78,10 +81,14 @@ New-Item -Force $valve | Set-ItemProperty -Name InstallPath -Value $steam
 $may = Get-Acl $valve   # every account may write there, as Steam has it
 $may.AddAccessRule([Security.AccessControl.RegistryAccessRule]::new([Security.Principal.SecurityIdentifier]'S-1-5-32-545', 'FullControl', 'ContainerInherit', 'None', 'Allow'))
 Set-Acl $valve $may
-# What games are built on, as Steam brings it: one that is older than what Windows has, and one that is newer than any.
-$brought = "$steam\steamapps\common\Steamworks Shared\_CommonRedist\vcredist\2022"
-New-Item -ItemType Directory -Force $brought | Out-Null
-Set-Content "$brought\installscript.vdf" "`"InstallScript`"`n{`n`"Run Process`"`n{`n`"x64 14.0.1.0`"`n{`n}`n`"x64 14.999.0.0`"`n{`n}`n}`n}"
+# What games are built on, as Steam brings it. Of the newest kind one that is older than what Windows has, and one that is newer than any.
+foreach ($one in @('vcredist', '2022', 'x64 14.0.1.0', 'vc_redist.x64.exe'), @('vcredist', '2022', 'x64 14.999.0.0', 'vc_redist.x64.exe'), @('vcredist', '2010', 'x86', 'vcredist_x86.exe'),
+    @('vcredist', '2005', 'x64', 'vcredist_x64.exe'), @('DirectX', 'Jun2010', 'dxsetup', 'DXSETUP.exe'), @('DotNet', '4.0', '4.0', 'Microsoft .NET Framework 4.0.cmd'), @('OpenAL', '2.0.7.0', 'oalinst', 'oalinst.exe')) {
+    $brought = "$steam\steamapps\common\Steamworks Shared\_CommonRedist\$($one[0])\$($one[1])"
+    New-Item -ItemType Directory -Force $brought | Out-Null
+    $list = "HKEY_LOCAL_MACHINE\Software\Valve\Steam\Apps\CommonRedist\$($one[0])\$($one[1])", "%INSTALLDIR%\_CommonRedist\$($one[0])\$($one[1])\$($one[3])" -replace '\\', '\\'
+    Add-Content "$brought\installscript.vdf" "`"InstallScript`"`n{`n`t`"Run Process`"`n`t{`n`t`t`"$($one[2])`"`n`t`t{`n`t`t`t`"HasRunKey`"`t`t`"$($list[0])`"`n`t`t`t`"process 1`"`t`t`"$($list[1])`"`n`t`t}`n`t}`n}"
+}
 Set-Content "$steam\steamapps\libraryfolders.vdf" ("`"libraryfolders`"`n{`n`"0`"`n{`n`"path`" `"$steam`"`n`"apps`" { }`n}`n`"1`"`n{`n`"path`" `"D:\SteamLibrary`"`n`"apps`" { `"400`" `"1`" }`n}`n}" -replace '\\', '\\')
 Set-Content 'D:\SteamLibrary\steamapps\appmanifest_400.acf' "`"AppState`"`n{`n`"appid`" `"400`"`n`"name`" `"Rehearsal`"`n`"StateFlags`" `"4`"`n`"installdir`" `"Rehearsal`"`n}"
 
@@ -123,7 +130,7 @@ static class Game {
 Copy-Item "$version\Longshot.exe" "$version\builds\default\longshot-game.exe"
 $rehearsal = 'D:\SteamLibrary\steamapps\common\Rehearsal'
 Copy-Item "$version\Longshot.exe" "$rehearsal\rehearsal.exe"
-New-Item -ItemType Directory "$rehearsal\Engine\Plugins" | Out-Null
+New-Item -ItemType Directory "$rehearsal\Engine\Plugins", "$rehearsal\Engine\Binaries" | Out-Null   # one of Unreal's
 Set-Content "$rehearsal\Engine\Plugins\sl.dlss_g.dll" 'the name says that it brings frame generation'
 & icacls.exe $rehearsal /grant '*S-1-5-11:(OI)(CI)M' /T /Q | Out-Null   # as Steam's libraries are
 $own = @{ Games = 'D:\Games'; Only = 'Switch 2\OOT Recompiled'; From = $PSScriptRoot }
@@ -144,6 +151,50 @@ $exe = ((Get-CimInstance Win32_Service -Filter "Name='PunktfunkHost'").PathName 
 $token = (Get-Content "$env:ProgramData\punktfunk\mgmt-token" -Raw).Trim() -replace '^.*=', ''
 $at = ((Get-Content "$env:ProgramData\punktfunk\mgmt-endpoint" -Raw).Trim() -replace '^.*=', '') + '/api/v1'
 Must "Punktfunk is at $at" ($at -eq "https://127.0.0.1:$(if ($BesideSunshine) { 47991 } else { 47990 })/api/v1")
+
+Write-Host '== a game at the size of the TV'
+$fit = [Reflection.Assembly]::LoadFile('C:\ProgramData\LumaGame\play.exe').GetType('Fit')
+function Of-Fit($name, $values) { $fit.GetMethod($name, [Reflection.BindingFlags]'NonPublic,Static').Invoke($null, [object[]]$values) }
+$big = New-Object Drawing.Size 3840, 2160
+foreach ($one in @(
+    @('Unreal', "ResolutionSizeX=1280`r`nResolutionSizeY=720`r`nWindowPosX=-1`r`nDesiredScreenWidth=1280`r`nDesiredScreenHeight=720`r`nsg.ShadowQuality=3", "ResolutionSizeX=3840`r`nResolutionSizeY=2160`r`nWindowPosX=-1`r`nDesiredScreenWidth=3840`r`nDesiredScreenHeight=2160`r`nsg.ShadowQuality=3"),
+    @('Creation', "iShadowMapResolution=2048`niSize H=1440`niSize W=2560", "iShadowMapResolution=2048`niSize H=2160`niSize W=3840"),
+    @('CryEngine', '<Attr name="r_Width" value="2560"/><Attr name="r_Height" value="1440"/>', '<Attr name="r_Width" value="3840"/><Attr name="r_Height" value="2160"/>'),
+    @('RAGE', '<screenWidth value="1920" /> <screenHeight value="1080" /> <refreshRateNumerator value="60" />', '<screenWidth value="3840" /> <screenHeight value="2160" /> <refreshRateNumerator value="60" />'),
+    @('JSON', '{ "minWidth": 640, "minHeight": 480, "width": 1920, "height": 1080, "fov": 90 }', '{ "minWidth": 640, "minHeight": 480, "width": 3840, "height": 2160, "fov": 90 }'),
+    @('one word', "resolution = 1920x1080`nvolume=100", "resolution = 3840x2160`nvolume=100"))) {
+    Must "the size is found and changed in settings as $($one[0]) writes them" ((Of-Fit InSize @($one[1], $big)) -ceq $one[2])
+}
+Must 'settings that name no size stay as they are' ((Of-Fit InSize @("TextureWidth=1024`nTextureHeight=1024`nvolume=7", $big)) -ceq "TextureWidth=1024`nTextureHeight=1024`nvolume=7")
+$bought = "$env:TEMP\a game"
+$layers = 'HKCU:\Software\Microsoft\Windows NT\CurrentVersion\AppCompatFlags\Layers'
+New-Item -ItemType Directory -Force "$bought\Binaries" | Out-Null
+'game.exe', 'launcher.exe', 'Binaries\game-Shipping.exe' | ForEach-Object { Set-Content "$bought\$_" '' }
+New-Item $layers -Force | Out-Null
+New-ItemProperty $layers -Name "$bought\game.exe" -Value '~ WIN8RTM' -Force | Out-Null
+$its = [Activator]::CreateInstance($fit, [Reflection.BindingFlags]'Public,Instance', $null, [object[]]@('test:truth', $bought), $null)
+$its.Prepare((New-Object Drawing.Size 3840, 2160)); $its.Prepare((New-Object Drawing.Size 3840, 2160))
+$told = Get-ItemProperty $layers
+Must 'Windows tells a game the true size of the screen, and a launcher what it told it before' ($told."$bought\game.exe" -eq '~ WIN8RTM HIGHDPIAWARE' -and $told."$bought\Binaries\game-Shipping.exe" -eq '~ HIGHDPIAWARE' -and $null -eq $told."$bought\launcher.exe")
+Remove-Item $layers, $bought -Recurse
+$grey32 = [Drawing.Imaging.PixelFormat]::Format32bppRgb
+$chance = New-Object Random 7
+$fine = New-Object Drawing.Bitmap 1026, 24, $grey32
+for ($y = 0; $y -lt 24; $y++) { for ($x = 0; $x -lt 1026; $x++) { $grey = $chance.Next(256); $fine.SetPixel($x, $y, [Drawing.Color]::FromArgb($grey, $grey, $grey)) } }
+function Steps($picture) { $to = [object[]]@($picture.PSObject.BaseObject, 3840, 0, 0.0); $fit.GetMethod('Steps', [Reflection.BindingFlags]'NonPublic,Static').Invoke($null, $to); $to[3] }
+$is, $detail = Steps $fine
+Must "a picture drawn at the size of the screen is known as that ($is)" ($is -lt 12 -and $detail -ge 1)
+Must 'and black says nothing' ((Steps (New-Object Drawing.Bitmap 1026, 24, $grey32))[1] -lt 1)
+$blocks = New-Object Drawing.Bitmap 1026, 24, $grey32
+for ($x = 0; $x -lt 1026; $x += 5) { $grey = $chance.Next(256); $draw = [Drawing.Graphics]::FromImage($blocks); $draw.FillRectangle((New-Object Drawing.SolidBrush ([Drawing.Color]::FromArgb($grey, $grey, $grey))), $x, 0, 5, 24); $draw.Dispose() }
+Must 'nor does a picture that is meant to be of large blocks' ((Steps $blocks)[0] -lt 12)
+foreach ($wide in 1280, 1920, 2560, 3200) {
+    $by = 3840 / $wide
+    $spread = New-Object Drawing.Bitmap 1026, 24, $grey32; $draw = [Drawing.Graphics]::FromImage($spread); $draw.InterpolationMode = 'Bilinear'; $draw.PixelOffsetMode = 'Half'
+    $draw.DrawImage($fine, (New-Object Drawing.RectangleF 0, 0, (1026 * $by), (24 * $by)), (New-Object Drawing.RectangleF 0, 0, 1026, 24), 'Pixel'); $draw.Dispose()
+    $is = (Steps $spread)[0]
+    Must "one of $wide points that is spread over 3840 is known as that ($is)" ($is -ge 16)
+}
 function Seen { (& curl.exe -sSk -H "Authorization: Bearer $token" $at/profiles | ConvertFrom-Json) | ForEach-Object { $_ } | Where-Object display_name -eq 'Game' }
 # The states LumaGame reads (`account` in game/engines/punktfunk/src/library.rs).
 Must 'Punktfunk waits for the account to sign in' ((Seen).seat.state -eq 'unavailable' -and (Seen).seat.detail_id -eq 'seatline_sign_in_once')
@@ -187,6 +238,12 @@ Write-Host $again
 Must 'a second run changes nothing' ($again -notmatch '(?m)^\s+done ')
 Must 'and gives a PIN' ($again -match 'PIN  \d{4} ')
 
+# Windows is busy for minutes with what the setup put in, and a sign-in or a start meanwhile says nothing about a PC at home.
+for ($waited = 0; $waited -lt 420; $waited += 10) {
+    if ((Get-Counter '\Processor(_Total)\% Processor Time' -SampleInterval 10).CounterSamples[0].CookedValue -lt 12) { break }
+}
+Write-Host "after $waited s the machine has nothing left to do"
+
 Write-Host '== the account signs in by itself'
 quser 2>&1 | Out-String | Write-Host
 Set-ItemProperty $winlogon ForceAutoLogon 1 -Type DWord   # Windows signs in once per start; this lets it happen again without one
@@ -203,7 +260,7 @@ if ((Get-Process -Id $PID).SessionId -eq $console) { tsdiscon $console } else { 
 Must 'Game signs in without a hand' (Until 120 { Session })
 $game = Session
 Must 'it is on the screen' (Until 30 { [Screen]::WTSGetActiveConsoleSessionId() -eq $game })
-Must "what starts in every account starts in this one too" (Until 120 { Test-Path "$noted\everybody-Game.txt" })
+Must "what starts in every account starts in this one too" (Until 180 { Test-Path "$noted\everybody-Game.txt" })
 Must "and what lies in everybody's Startup folder" (Until 60 { Test-Path "$noted\folder-Game.txt" })
 $hive = "Registry::HKEY_USERS\$((Get-LocalUser Game).SID)\Software\Microsoft\Windows\CurrentVersion"
 Enable-ScheduledTask 'LumaGame lock on wake' | Out-Null
@@ -397,7 +454,6 @@ Write-Host "the screen is of $card"
 Set-Content $tv $card
 # Windows' own library of that name stands in for the one the setup fetches for an RTX 20 or 30.
 $frames = "$env:ProgramData\LumaGame\frames"
-New-Item -ItemType Directory $frames | Out-Null
 Copy-Item "$env:SystemRoot\System32\version.dll" "$frames\MFGUnlocker.dll"
 Rest-Anew
 Must 'the PC runs at full speed while the TV plays' (Until 30 { (powercfg /getactivescheme) -match '8c5e7fda' })
@@ -408,9 +464,9 @@ Must 'the game runs' (Until 30 { (Open rehearsal).Count -eq 1 })
 $kind = if (Noted '"400" "single"') { 'single' } else { 'online' }   # the shop may have answered since the list was looked at
 Must 'it is on the TV and in front' (Until 30 { Noted 'the game is on the TV, in front' })
 Must 'the administrator Steam wanted was refused, and the word about it sent away' (Noted 'Windows says: ')
-Must 'Steam finds on its list what Windows has, and nothing else' ("$((Get-Item "$valve\Apps\CommonRedist\vcredist\2022").GetValueNames())" -eq 'x64 14.0.1.0')
+Must 'Steam finds on its list what Windows has, and nothing else' ((@(Get-ChildItem "$valve\Apps\CommonRedist" -Recurse | ForEach-Object { $_.GetValueNames() } | Sort-Object) -join ', ') -eq '4.0, dxsetup, x64, x64 14.0.1.0, x86')
 # What Punktfunk says of it: 'window' once it is on the screen, nothing or 'exited' when it is over. A start before that would be of one that runs.
-function State { "$(((& curl.exe -sSk -H "Authorization: Bearer $token" $at/status | ConvertFrom-Json).games | Where-Object app_id -eq 'steam:400').state)" }
+function State($id = 'steam:400') { "$(((& curl.exe -sSk -H "Authorization: Bearer $token" $at/status | ConvertFrom-Json).games | Where-Object app_id -eq $id).state)" }
 Must 'and only then on the screen for Punktfunk, which did not start it' (Until 20 { (State) -eq 'window' })
 Set-Content $tv $usual
 As-Game 'tsdiscon.exe'
@@ -442,9 +498,27 @@ Ask end
 Must 'which ends' (Until 40 { (Open rehearsal).Count -eq 0 -and (Open play).Count -eq 0 -and (State) -in '', 'exited' })
 Must 'with frame generation beside it for the next time, if it is played alone' ((Test-Path "$rehearsal\version.dll") -eq ($kind -eq 'single'))
 if ($kind -eq 'single') { Must 'and without a menu of its own' ((Get-Content "$rehearsal\MFG-Unlocker\RTX40MFG-UI.ini") -contains 'ToggleKey=135') }
+# Longshot leaves Nvidia's files out: a way with frame generation gets them before its start. A file of that name stands in for them.
+New-Item -ItemType Directory "$frames\streamline" | Out-Null
+Set-Content "$frames\streamline\sl.interposer.dll" "Nvidia's"
+$build = "$version\builds\default"
+Must 'Longshot is on the list once for each way to play it' (Until 120 {
+    @(& curl.exe -sSk -H "Authorization: Bearer $token" $at/library | ConvertFrom-Json | ForEach-Object { $_ } | Where-Object id -like 'own-games:*').Count -eq 3
+})
+foreach ($way in '-120', '') {
+    $its = "$($zelda.id)$way"
+    To-Start $its
+    Ask launch
+    Must "Longshot runs $(if ($way) { 'with frame generation beside it' } else { 'as its makers give it, in the way that needs none' })" (Until 40 {
+        (Open longshot-game).Count -eq 1 -and (Test-Path "$build\winmm.dll") -eq [bool]$way -and (Test-Path "$build\sl.interposer.dll") -eq [bool]$way -and (State $its) -eq 'window'
+    })
+    Ask end
+    Must 'and ends' (Until 40 { (Open longshot-game).Count -eq 0 -and (Open play).Count -eq 0 -and (State $its) -in '', 'exited' })
+}
 Remove-Item C:\Users\Public\ask.txt, C:\Users\Public\steam.txt
-Remove-Item $frames -Recurse
+Remove-Item "$frames\*" -Recurse
 Stop-Process -Name steam -Force
+To-Start 'steam:400'
 Ask launch
 Must 'Steam is asked for it once more' (Until 30 { Test-Path C:\Users\Public\steam.txt })
 Must 'and what the owner took back is gone before that' (-not (Get-ChildItem $rehearsal -Filter *.dll))
@@ -452,6 +526,36 @@ Ask end
 Must 'one that is not there yet ends too, and Steam with it' (Until 20 { (Open play).Count -eq 0 -and (Open steam).Count -eq 0 })
 Start-Sleep 5
 Must 'and does not come later' ((Open rehearsal).Count -eq 0)
+
+Write-Host '== the same game as smooth as the TV'
+$scaling = 'D:\SteamLibrary\steamapps\common\Lossless Scaling'
+New-Item -ItemType Directory $scaling | Out-Null
+# Lossless Scaling's stand-in: its switch lays a window over the screen, and takes it away again.
+Set-Content "$env:TEMP\scaling.cs" @'
+using System; using System.Runtime.InteropServices; using System.Windows.Forms;
+class Scaling : Form {
+    [DllImport("user32.dll")] static extern bool RegisterHotKey(IntPtr window, int id, int with, int key);
+    bool on;
+    Scaling() { FormBorderStyle = FormBorderStyle.None; StartPosition = FormStartPosition.Manual; Bounds = Screen.PrimaryScreen.Bounds; RegisterHotKey(Handle, 1, 0, (int)Keys.F23); }
+    protected override bool ShowWithoutActivation { get { return true; } }
+    protected override CreateParams CreateParams { get { var made = base.CreateParams; made.ExStyle |= 0x08000088; return made; } }   // over everything, never in front
+    protected override void SetVisibleCore(bool visible) { base.SetVisibleCore(visible && on); }
+    protected override void WndProc(ref Message m) { if (m.Msg == 0x312) { on = !on; Visible = on; } base.WndProc(ref m); }
+    static void Main() { Application.Run(new Scaling()); }
+}
+'@
+& "$env:SystemRoot\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo /target:winexe /r:System.Windows.Forms.dll /r:System.Drawing.dll "/out:$scaling\LosslessScaling.exe" "$env:TEMP\scaling.cs"
+Set-Content 'D:\SteamLibrary\steamapps\appmanifest_993090.acf' "`"AppState`"`n{`n`"appid`" `"993090`"`n`"name`" `"Lossless Scaling`"`n`"StateFlags`" `"4`"`n`"installdir`" `"Lossless Scaling`"`n}"
+Must 'with Lossless Scaling there the game is on the list a second time' (Until 120 { @(& curl.exe -sSk -H "Authorization: Bearer $token" $at/library | ConvertFrom-Json | ForEach-Object { $_ }).id -contains 'steam:400-120' })
+To-Start 'steam:400-120'
+Ask launch
+Must 'which begins once the game fills the TV' (Until 60 { Noted 'Lossless Scaling has begun' })
+$made = ([xml](Get-Content 'C:\Users\Game\AppData\Local\Lossless Scaling\Settings.xml' -Raw)).Settings.GameProfiles.Profile
+Must "and makes what the screen takes, $($made.LSFG3Target) a second" ($made.FrameGeneration -eq 'LSFG4' -and [int]$made.LSFG3Target -gt 1)
+Start-Sleep 12
+Must 'it is left alone from then on' ((Open LosslessScaling).Count -eq 1 -and -not (Noted 'Lossless Scaling has ended'))
+Ask end
+Must 'and is gone with the game' (Until 40 { (Open rehearsal).Count -eq 0 -and (Open play).Count -eq 0 -and (Open LosslessScaling).Count -eq 0 })
 Set-Content $tv $usual
 
 Write-Host 'All so.'

@@ -5,6 +5,8 @@ import { Duration, Effect, Schema } from "effect";
 import { entry } from "./entry.ts";
 import { Answers } from "./games/about.ts";
 import { games, opened } from "./games/folder.ts";
+import { FRAMES } from "./games/known.ts";
+import { smooth } from "./games/smooth.ts";
 
 const Config = Schema.Struct({
   folder: Schema.String.annotate({
@@ -15,6 +17,9 @@ const Config = Schema.Struct({
     title: "Only these",
     description: "Folders in it to list, such as Switch 2\\My game. Empty lists every game.",
   }).pipe(Schema.withDecodingDefaultKey(Effect.succeed([]), { encodingStrategy: "omit" })),
+  smooth: Schema.String.annotate({ title: "Lossless Scaling", description: "Where its program is. Every game can then be as smooth as the TV." }).pipe(
+    Schema.withDecodingDefaultKey(Effect.succeed(""), { encodingStrategy: "omit" }),
+  ),
 });
 
 const plugin = defineLibraryPlugin({
@@ -28,13 +33,14 @@ const plugin = defineLibraryPlugin({
       for (const dir of without) yield* Effect.logInfo(`no program found in ${dir}`);
       const answers = new Answers(pluginStateDir("own-games"));
       return yield* Effect.promise(async () => {
-        const entries = [];
-        for (const { game, lookUp } of found) entries.push(entry({ ...game, ...(lookUp && (await answers.about(lookUp.name, lookUp.since))) }));
-        return entries;
+        const list = [];
+        for (const { game, lookUp, way } of found) list.push({ ...game, ...(lookUp && (await answers.about(lookUp.name, lookUp.since))), ...(way && { title: game.title }) });
+        return smooth(list, cfg.smooth).map(entry);
       });
     }),
   wants: (cfg) => opened(cfg.folder, cfg.only),
-  watchDirs: (cfg) => opened(cfg.folder, cfg.only),
+  // Some ways to play are there only with what lies in FRAMES.
+  watchDirs: (cfg) => [...opened(cfg.folder, cfg.only), FRAMES],
   // A game that saves into its own folder would otherwise have the folder read again every 30 s while it is played.
   minInterval: Duration.minutes(1),
 });

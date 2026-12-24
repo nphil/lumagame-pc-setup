@@ -4,7 +4,7 @@
 #   & ([scriptblock]::Create((irm https://forge.invalid/pc/setup.ps1))) -Check
 # Games without a store come from the folder in $env:GAMES_FOLDER; $env:GAMES_ONLY names the ones to list, when not all of them.
 # $env:FRAME_GENERATION = 'on' gives Nvidia's frame generation to games on an RTX 20 or 30, by a mod Nvidia has no part in (frames.cs); 'off' takes
-# it away again. All three are remembered.
+# it away again. Longshot gets Nvidia's files for it from Nvidia, under the licences in that download, which 'on' accepts. All three are remembered.
 param([switch]$Check, [string]$Name = 'Game', [securestring]$Password, [string]$Games = $env:GAMES_FOLDER,
     [string[]]$Only = @($env:GAMES_ONLY -split ';' | Where-Object { $_ }), [string]$Frames = $env:FRAME_GENERATION, [string]$From = 'https://forge.invalid/pc')
 $ErrorActionPreference = 'Stop'
@@ -14,6 +14,20 @@ $setup = 'https://git.unom.io/unom/punktfunk/releases/download/v0.49.0/punktfunk
 $setupHash = 'c98f91b60a5479f98455f3c1d93fe748749ad754116ad3ec89083720614e5b62'
 $unlocker = 'https://github.com/dashdogy/MFG-Unlocker/releases/download/v1.8.1/MFGUnlocker-v1.8.1.zip'
 $unlockerHash = '9e2173a119684b0352f3390cd762905239ffcc23ad52b1011949700c5d1e8fa7'
+# The Streamline that Longshot 4.3 is made for: its runtimes.rs takes the same files, with these hashes and under these names.
+$streamline = 'https://github.com/NVIDIA-RTX/Streamline/releases/download/v2.14.16/streamline-sdk-v2.14.16.zip'
+$streamlineFiles = @{
+    'sl.interposer.dll' = 'b1d7395aebd7b9722841d64dcf7433680020b6a8e421f851c16d5ba0c2182edf'
+    'sl.common.dll' = '38eea3b4209afc455636ea372b5933d65fcc13becec6c84d101dcfc4d8648f75'
+    'sl.dlss_g.dll' = '3ed9538df724993bea8a050195a6a78b9c8c8a566d5b05ade477aab3c390e90f'
+    'sl.reflex.dll' = '443577e869352436ff7ec8f4d9c90418d3e95368436ce219261e0f4f07a38122'
+    'sl.pcl.dll' = '5698c38e722318681f215c9fe68e45b9bedd51378acc699d8eee26e961e57770'
+    'nvngx_dlssg.dll' = '8d59d49b36410dd6b62fef2503a5871d347415bd85d943fa0848563a95dd50c7'
+    'NvLowLatencyVk.dll' = '2a77dc3e1c724b7eea5755be0ae7423752e79a2459fae72181a9f00e3507e5d6'
+    'LICENSE-NVIDIA-STREAMLINE.txt' = '7b6f23e7d6f3ad6292f9308d2b42cdc3d82ae4e9b2abb55f230279d83bedd43d'
+    'LICENSE-NVIDIA-DLSS-FG.txt' = '3027f23ca5a46dd9cb8183fbd522983a86f64d7daac5982912bf9f214671f294'
+    'LICENSE-NVIDIA-REFLEX.txt' = 'ebf83c07fb3b2939908c3795d887afde3161c89a28ba391724efc784ce1bdabe'
+}
 $winlogon = 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon'
 $policies = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System'
 $script:wrong = @()
@@ -36,6 +50,50 @@ function Number($text, $key, $name, $value) {
         if (-not (Test-Path $key)) { New-Item -Path $key -Force | Out-Null }
         Set-ItemProperty -Path $key -Name $name -Type DWord -Value $value
     }
+}
+
+# A setting of Nvidia's driver for all programs, as its control panel has it; nothing while the driver's own default holds.
+function Get-DriverSetting($id) { Use-Driver; [LumaNvidia]::Global($id, $null) }
+function Set-DriverSetting($id, $value) { Use-Driver; [LumaNvidia]::Global($id, $value) | Out-Null }
+function Use-Driver {
+    if ('LumaNvidia' -as [type]) { return }
+    Add-Type -TypeDefinition @'
+using System; using System.Runtime.InteropServices;
+public static class LumaNvidia {
+    [DllImport("nvapi64.dll", CallingConvention = CallingConvention.Cdecl)] static extern IntPtr nvapi_QueryInterface(uint id);
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)] delegate int Plain();
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)] delegate int Open(out IntPtr session);
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)] delegate int With(IntPtr session);
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)] delegate int Find(IntPtr session, out IntPtr profile);
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)] delegate int Get(IntPtr session, IntPtr profile, uint id, byte[] setting);
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)] delegate int Set(IntPtr session, IntPtr profile, byte[] setting);
+    static T Function<T>(uint id) { return (T)(object)Marshal.GetDelegateForFunctionPointer(nvapi_QueryInterface(id), typeof(T)); }
+    static void Must(int answer) { if (answer != 0) throw new Exception("Nvidia's driver answered " + answer); }
+    // NVDRS_SETTING, version 1: the setting's number is at 4100, its value at 8220.
+    static byte[] New() { var setting = new byte[12320]; BitConverter.GetBytes(1 << 16 | setting.Length).CopyTo(setting, 0); return setting; }
+    public static uint? Global(uint id, uint? value) {
+        IntPtr session, profile;
+        Must(Function<Plain>(0x0150e828)());
+        Must(Function<Open>(0x0694d52e)(out session));
+        try {
+            Must(Function<With>(0x375dbd6b)(session));
+            Must(Function<Find>(0x617bff9f)(session, out profile));
+            var setting = New();
+            if (value != null) {
+                BitConverter.GetBytes(id).CopyTo(setting, 4100);
+                BitConverter.GetBytes(value.Value).CopyTo(setting, 8220);
+                Must(Function<Set>(0x577dd202)(session, profile, setting));
+                Must(Function<With>(0xfcbc7e14)(session));
+                setting = New();
+            }
+            int answer = Function<Get>(0x73bf8338)(session, profile, id, setting);
+            if (answer == -160) return null;   // not set
+            Must(answer);
+            return BitConverter.ToUInt32(setting, 8220);
+        } finally { Function<With>(0xdad9cff8)(session); }
+    }
+}
+'@
 }
 
 # Windows keeps the password for its automatic sign-in as an LSA secret, readable by the system only; the registry value of the same
@@ -216,6 +274,60 @@ Part "'$Name' has a picture, a joystick" {
     $whole.Dispose()
 }
 
+# --- LumaGame's folder ------------------------------------------------------------------------------------------------------------
+
+$resting = "$env:ProgramData\LumaGame"
+# The system runs a program from here, so only administrators may change what is in it. The list of games watches `frames` from its first start.
+Part 'LumaGame has a folder that only administrators change' { Test-Path "$resting\frames" } {
+    New-Item -ItemType Directory -Force $resting | Out-Null
+    & icacls.exe $resting /inheritance:r /grant '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F' '*S-1-5-32-545:(OI)(CI)RX' /Q | Out-Null
+    if ($LASTEXITCODE) { throw "Windows answered $LASTEXITCODE" }
+    New-Item -ItemType Directory "$resting\frames" | Out-Null
+}
+
+# --- What games are built on ------------------------------------------------------------------------------------------------------
+
+# Steam has an administrator put these in when a game wants one, and nobody in front of the TV is one: the start then stands still for good (Road
+# Redemption, 2026-12-23). They are Microsoft's last of each, so once is enough. play.exe tells Steam that they are there.
+function Both($file) { (Test-Path "$env:windir\System32\$file") -and (Test-Path "$env:windir\SysWOW64\$file") }
+function Entered($x86, $x64) { (Test-Path "HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\$x86") -and (Test-Path "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\$x64") }
+$microsoft = 'https://download.microsoft.com/download'
+$studio = 'https://download.visualstudio.microsoft.com/download/pr'
+foreach ($built in @(
+    @{ On = 'Visual C++ 2005'; There = { Entered '{710f4c1c-cc18-4c49-8cbf-51240c89a1a2}' '{ad8a2fa1-06e7-4b0d-927d-6e54b3d31028}' }; Quietly = '/q'; Files = @{
+        "$microsoft/8/B/4/8B42259F-5D70-43F4-AC2E-4B208FD8D66A/vcredist_x86.EXE" = '8648c5fc29c44b9112fe52f9a33f80e7fc42d10f3b5b42b2121542a13e44adfd'
+        "$microsoft/8/B/4/8B42259F-5D70-43F4-AC2E-4B208FD8D66A/vcredist_x64.EXE" = '4487570bd86e2e1aac29db2a1d0a91eb63361fcaac570808eb327cd4e0e2240d' } }
+    @{ On = 'Visual C++ 2008'; There = { Entered '{9BE518E6-ECC6-35A9-88E4-87755C07200F}' '{5FCE6D76-F5DC-37AB-B2B8-22AB8CEDB1D4}' }; Quietly = '/q'; Files = @{
+        "$microsoft/5/D/8/5D8C65CB-C849-4025-8E95-C3966CAFD8AE/vcredist_x86.exe" = '8742bcbf24ef328a72d2a27b693cc7071e38d3bb4b9b44dec42aa3d2c8d61d92'
+        "$microsoft/5/D/8/5D8C65CB-C849-4025-8E95-C3966CAFD8AE/vcredist_x64.exe" = 'c5e273a4a16ab4d5471e91c7477719a2f45ddadb76c7f98a38fa5074a6838654' } }
+    @{ On = 'Visual C++ 2010'; There = { Both 'msvcr100.dll' }; Quietly = '/q', '/norestart'; Files = @{
+        "$microsoft/1/6/5/165255E7-1014-4D0A-B094-B6A430A6BFFC/vcredist_x86.exe" = '99dce3c841cc6028560830f7866c9ce2928c98cf3256892ef8e6cf755147b0d8'
+        "$microsoft/1/6/5/165255E7-1014-4D0A-B094-B6A430A6BFFC/vcredist_x64.exe" = 'f3b7a76d84d23f91957aa18456a14b4e90609e4ce8194c5653384ed38dada6f3' } }
+    @{ On = 'Visual C++ 2012'; There = { Both 'msvcr110.dll' }; Quietly = '/quiet', '/norestart'; Files = @{
+        "$microsoft/1/6/B/16B06F60-3B20-4FF2-B699-5E9B7962F9AE/VSU_4/vcredist_x86.exe" = 'b924ad8062eaf4e70437c8be50fa612162795ff0839479546ce907ffa8d6e386'
+        "$microsoft/1/6/B/16B06F60-3B20-4FF2-B699-5E9B7962F9AE/VSU_4/vcredist_x64.exe" = '681be3e5ba9fd3da02c09d7e565adfa078640ed66a0d58583efad2c1e3cc4064' } }
+    @{ On = 'Visual C++ 2013'; There = { Both 'msvcr120.dll' }; Quietly = '/quiet', '/norestart'; Files = @{
+        "$studio/10912113/5da66ddebb0ad32ebd4b922fd82e8e25/vcredist_x86.exe" = '53b605d1100ab0a88b867447bbf9274b5938125024ba01f5105a9e178a3dcdbd'
+        "$studio/10912041/cee5d6bca2ddbcd039da727bf4acb48a/vcredist_x64.exe" = 'a4bba7701e355ae29c403431f871a537897c363e215cafe706615e270984f17c' } }
+    # It unpacks itself, and its setup is inside.
+    @{ On = 'DirectX 9'; There = { (Both 'd3dx9_43.dll') -and (Both 'xinput1_3.dll') -and (Both 'XAudio2_7.dll') }; Quietly = '/Q', "/T:$env:TEMP\directx"; Files = @{
+        "$microsoft/8/4/A/84A35BF1-DAFE-4AE8-82AF-AD2AE20B6B14/directx_Jun2010_redist.exe" = '053f76dcbb28802e23341b6a787e3b0791c0fa5c8d4d011b1044172dbf89c73b' } }
+)) {
+    Part "$($built.On) is there for the games built on it" $built.There {
+        foreach ($address in $built.Files.Keys) {
+            $file = "$env:TEMP\built-on.exe"
+            Invoke-WebRequest $address -OutFile $file -UseBasicParsing
+            if ((Get-FileHash $file).Hash -ne $built.Files[$address]) { Remove-Item $file; throw 'the download is damaged; run this again' }
+            Start-Process $file -ArgumentList $built.Quietly -Wait
+            Remove-Item $file
+        }
+        if (Test-Path "$env:TEMP\directx") {
+            Start-Process "$env:TEMP\directx\DXSETUP.exe" -ArgumentList '/silent' -Wait
+            Remove-Item "$env:TEMP\directx" -Recurse
+        }
+    }
+}
+
 # --- Punktfunk --------------------------------------------------------------------------------------------------------------------
 
 if (-not (Test-Path "${env:ProgramFiles(x86)}\Steam\steam.exe")) {
@@ -353,7 +465,11 @@ if ($exe) {
             Restart-Service PunktfunkHost
             for ($i = 0; $i -lt 60 -and -not (Answers); $i++) { Start-Sleep 1 }
         }
-        Add-Own "the games in $($folders -join ' and ') are on the list" 'own-games' $folders (@{ folder = $Games; only = @($Only) } | ConvertTo-Json -Compress)
+        # Lossless Scaling makes any game smooth (smooth.cs). Steam says where its libraries are, and this add-on may not look into them.
+        $steam = Value 'HKLM:\SOFTWARE\WOW6432Node\Valve\Steam' 'InstallPath'
+        $libraries = [regex]::Matches((Get-Content "$steam\steamapps\libraryfolders.vdf" -Raw -ErrorAction SilentlyContinue), '"path"\s+"([^"]+)"') | ForEach-Object { $_.Groups[1].Value -replace '\\\\', '\' }
+        $smooth = $libraries | ForEach-Object { "$_\steamapps\common\Lossless Scaling\LosslessScaling.exe" } | Where-Object { Test-Path -LiteralPath $_ } | Select-Object -First 1
+        Add-Own "the games in $($folders -join ' and ') are on the list" 'own-games' $folders (@{ folder = $Games; only = @($Only); smooth = "$smooth" } | ConvertTo-Json -Compress)
     }
     # An add-on asks for the folders it finds games in within seconds of its start. Reading them is what it is for; whatever else one asks
     # is left for Punktfunk's own page. Punktfunk writes such a folder as \\?\D:\Games. This ends when the list has stood still a while;
@@ -415,11 +531,10 @@ if ($exe) {
 
     # While nobody uses the PC it rests, and sleeps, with the account in front and its screens black (rest.cs). Punktfunk needs 12 s or
     # more to bring an account to the screen, once or twice in every start after a sleep; a start that finds it there needs none.
-    $resting = "$env:ProgramData\LumaGame"
     $program = "$resting\rest.exe"
     $beside = "$resting\play.exe"   # a copy, which stands beside a game
-    $sources = 'rest.cs', 'play.cs', 'frames.cs', 'pad.cs', 'native.cs'
-    $tvScreen = 'Punktfunk'   # how the display adapter is called that it makes for the TV
+    $sources = 'rest.cs', 'play.cs', 'frames.cs', 'fit.cs', 'smooth.cs', 'pad.cs', 'native.cs'
+    $tvScreen = 'Punktfunk', '2'   # how the display adapter is called that it makes for the TV, and how many times as fast as the stream it runs that screen
     $sources | ForEach-Object { Fetch $_ "$env:TEMP\$_" }
     $its = "$env:COMPUTERNAME\$Name"
     $system = New-ScheduledTaskPrincipal -UserId 'S-1-5-18' -RunLevel Highest
@@ -450,13 +565,9 @@ if ($exe) {
     Part "while nobody uses the PC it rests with '$Name' in front and black screens" {
         (Test-Path $program) -and (Test-Path $beside) -and
             -not ($sources | Where-Object { (Get-FileHash "$resting\$_" -ErrorAction SilentlyContinue).Hash -ne (Get-FileHash "$env:TEMP\$_").Hash }) -and
-            (Get-Content "$resting\tv-screen.txt" -ErrorAction SilentlyContinue) -eq $tvScreen -and
+            "$(Get-Content "$resting\tv-screen.txt" -ErrorAction SilentlyContinue)" -eq "$tvScreen" -and
             -not ($tasks | Where-Object { -not (Registered $_) })
     } {
-        New-Item -ItemType Directory -Force $resting | Out-Null
-        # The system runs a program from here, so only administrators may change what is in it.
-        & icacls.exe $resting /inheritance:r /grant '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F' '*S-1-5-32-545:(OI)(CI)RX' /Q | Out-Null
-        if ($LASTEXITCODE) { throw "Windows answered $LASTEXITCODE" }
         Disable-ScheduledTask 'LumaGame rest' -ErrorAction SilentlyContinue | Out-Null
         Get-Process rest, play -ErrorAction SilentlyContinue | Where-Object Path -in $program, $beside | Stop-Process -Force
         Start-Sleep 1
@@ -478,10 +589,16 @@ if ($exe) {
         Start-ScheduledTask 'LumaGame lock on wake'
     }
 
+    # What a game's graphics programs become on the card, Nvidia's driver keeps. By itself it had less room than Longshot's 1.3 GB and one more
+    # game's: Zelda then made all of its own again, 5 minutes at every start that followed another game.
+    if ((Get-CimInstance Win32_VideoController).Name -match 'NVIDIA') {
+        Part "Nvidia's driver keeps up to 16 GB of the graphics games make ready" { (Get-DriverSetting 0x00ac8497) -ge 16384 } { Set-DriverSetting 0x00ac8497 16384 }
+    }
+
     $library = "$resting\frames\MFGUnlocker.dll"
     $card = (Get-CimInstance Win32_VideoController).Name -match 'RTX [23]0\d\d' | Select-Object -First 1
     if ($Frames -eq 'off') {
-        Part "games are left with the frame generation Nvidia allows them" { -not (Test-Path $library) } { Remove-Item (Split-Path $library) -Recurse }
+        Part "games are left with the frame generation Nvidia allows them" { -not (Test-Path $library) } { Remove-Item "$resting\frames\*" -Recurse }
     } elseif ($card -and ($Frames -eq 'on' -or (Test-Path $library))) {
         Part "games that are played alone may use Nvidia's frame generation on this $card" { (Get-FileHash $library).Hash -eq $unlockerHash } {
             $zip = "$env:TEMP\frames.zip"
@@ -489,9 +606,31 @@ if ($exe) {
             Expand-Archive $zip "$env:TEMP\frames" -Force
             $new = Get-ChildItem "$env:TEMP\frames" -Recurse -Filter MFGUnlocker.dll | Select-Object -First 1
             if ((Get-FileHash $new.FullName).Hash -ne $unlockerHash) { throw 'the download is not the file it should be' }
-            New-Item -ItemType Directory -Force (Split-Path $library) | Out-Null
             Copy-Item $new.FullName $library
             Remove-Item $zip, "$env:TEMP\frames" -Recurse
+        }
+        $itsFolder = "$(Split-Path $library)\streamline"
+        if ($folders | Where-Object { Get-ChildItem $_ -Recurse -Depth 8 -Filter longshot-game.exe -ErrorAction SilentlyContinue | Select-Object -First 1 }) {
+            Part "Longshot has Nvidia's files for it" {
+                -not ($streamlineFiles.Keys | Where-Object { (Get-FileHash "$itsFolder\$_" -ErrorAction SilentlyContinue).Hash -ne $streamlineFiles[$_] })
+            } {
+                $zip = "$env:TEMP\streamline.zip"
+                Invoke-WebRequest $streamline -OutFile $zip -UseBasicParsing
+                New-Item -ItemType Directory -Force $itsFolder | Out-Null
+                Add-Type -AssemblyName System.IO.Compression.FileSystem
+                $all = [IO.Compression.ZipFile]::OpenRead($zip)
+                foreach ($file in $streamlineFiles.Keys) {
+                    $there = switch ($file) {
+                        'LICENSE-NVIDIA-STREAMLINE.txt' { 'license.txt' }
+                        'LICENSE-NVIDIA-DLSS-FG.txt' { 'bin/x64/nvngx_dlss.license.txt' }
+                        'LICENSE-NVIDIA-REFLEX.txt' { 'bin/x64/reflex.license.txt' }
+                        default { "bin/x64/$file" }
+                    }
+                    [IO.Compression.ZipFileExtensions]::ExtractToFile($all.GetEntry($there), "$itsFolder\$file", $true)
+                }
+                $all.Dispose()
+                Remove-Item $zip
+            }
         }
     }
 }

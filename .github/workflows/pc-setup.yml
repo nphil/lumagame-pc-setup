@@ -25,7 +25,7 @@ jobs:
   windows:
     if: github.repository == 'nphil/lumagame-pc-setup'
     runs-on: windows-2025
-    timeout-minutes: 20
+    timeout-minutes: 40
     strategy:
       fail-fast: false
       matrix:

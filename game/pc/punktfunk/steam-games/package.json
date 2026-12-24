@@ -11,6 +11,7 @@
     "entry.ts",
     "games/files.ts",
     "games/game.ts",
+    "games/smooth.ts",
     "games/steam.ts",
     "games/store.ts"
   ],

@@ -10,13 +10,14 @@ using System.Text;
 using System.Text.RegularExpressions;
 
 static class Native {
-    /// How the display adapter is called that the streaming program makes for the TV, by the first words of its name. Nothing else here depends
-    /// on which program that is; setup.ps1 writes it down.
-    static readonly string tvCard = File.ReadAllText(Path.Combine(Path.GetDirectoryName(Assembly.GetExecutingAssembly().Location), "tv-screen.txt")).Trim();
+    /// How the display adapter is called that the streaming program makes for the TV, by the first words of its name, and how many times as fast as the
+    /// stream it runs that screen. Nothing else here depends on which program that is; setup.ps1 writes it down.
+    static readonly string[] tvCard = File.ReadAllLines(Path.Combine(Path.GetDirectoryName(Assembly.GetExecutingAssembly().Location), "tv-screen.txt"));
 
     public struct Screen {
         public Rectangle At;
         public bool Tv;
+        public string Name;
         public override string ToString() { return (Tv ? "TV " : "") + At; }
     }
 
@@ -56,15 +57,24 @@ static class Native {
         var tv = new List<string>();
         var adapter = new Adapter { Size = Marshal.SizeOf(typeof(Adapter)) };
         for (int i = 0; EnumDisplayDevicesW(null, i, ref adapter, 0); i++)
-            if ((adapter.State & 1) != 0 && adapter.Card.StartsWith(tvCard)) tv.Add(adapter.Name);
+            if ((adapter.State & 1) != 0 && adapter.Card.StartsWith(tvCard[0])) tv.Add(adapter.Name);
         var screens = new List<Screen>();
         EnumDisplayMonitors(IntPtr.Zero, IntPtr.Zero, delegate(IntPtr monitor, IntPtr dc, IntPtr at, IntPtr data) {
             var one = new Monitor { Size = Marshal.SizeOf(typeof(Monitor)) };
             if (GetMonitorInfoW(monitor, ref one))
-                screens.Add(new Screen { At = Rectangle.FromLTRB(one.Left, one.Top, one.Right, one.Bottom), Tv = tv.Contains(one.Name) });
+                screens.Add(new Screen { At = Rectangle.FromLTRB(one.Left, one.Top, one.Right, one.Bottom), Tv = tv.Contains(one.Name), Name = one.Name });
             return true;
         }, IntPtr.Zero);
         return screens;
+    }
+
+    /// How many pictures a second go from the TV's screen to the TV.
+    public static int RateOf(Screen tv) {
+        var mode = new byte[220];   // DEVMODEW
+        BitConverter.GetBytes((short)mode.Length).CopyTo(mode, 68);
+        int rate = EnumDisplaySettingsW(tv.Name, -1, mode) ? BitConverter.ToInt32(mode, 184) : 0;
+        if (rate <= 1) return 60;   // whatever is usual with it
+        return tvCard.Length > 1 ? rate / int.Parse(tvCard[1]) : rate;
     }
 
     /// Windows opens what is started on the main screen. The streaming program makes the TV's the main one when a stream begins, but a monitor that wakes up
@@ -172,9 +182,12 @@ static class Native {
         return kind.ToString();
     }
 
-    /// Whether this is Windows' own word over everything, such as that it refused something to a program. Escape sends it away, and the program
-    /// waits for that.
-    public static bool IsWord(IntPtr window) { return KindOf(window) == "Shell_SystemDialog"; }
+    /// Whether this is Windows' own word over everything, such as that it refused something to a program. The Enter key presses its "Close", and
+    /// the program waits for that. Escape does nothing to it on Windows 11 25H2. An older box may follow it, under the name of the file it is about.
+    public static bool IsWord(IntPtr window) {
+        string kind = KindOf(window);
+        return kind == "Shell_SystemDialog" || kind == "#32770" && Regex.IsMatch(TitleOf(window), @"^[A-Z]:\\.+[.](exe|msi|cmd|bat)$", RegexOptions.IgnoreCase);
+    }
 
     public static Rectangle At(IntPtr window) {
         var at = new int[4];
@@ -285,6 +298,7 @@ static class Native {
     [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr window, IntPtr after, int x, int y, int width, int height, int flags);
     [DllImport("user32.dll")] static extern bool GetLastInputInfo(ref LastInput last);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern bool EnumDisplayDevicesW(string device, int index, ref Adapter adapter, int flags);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern bool EnumDisplaySettingsW(string device, int which, [In, Out] byte[] mode);
     [DllImport("user32.dll")] static extern bool EnumDisplayMonitors(IntPtr dc, IntPtr clip, Each each, IntPtr data);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern bool GetMonitorInfoW(IntPtr monitor, ref Monitor info);
     [DllImport("user32.dll")] static extern bool EnumWindows(EachWindow each, IntPtr data);
