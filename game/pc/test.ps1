@@ -11,7 +11,7 @@ function Must($what, $so) {
     # What the companion wrote of this game and of the one before, and who runs in the account.
     foreach ($log in Get-ChildItem C:\Users\Game\AppData\Local\LumaGame\*.txt -ErrorAction SilentlyContinue) { Write-Host "-- $($log.Name)"; Get-Content $log | Write-Host }
     Get-Process -IncludeUserName -ErrorAction SilentlyContinue | Where-Object UserName -like '*\Game' | ForEach-Object { Write-Host "-- runs: $($_.Id) $($_.Name) $($_.MainWindowTitle)" }
-    if ($at) { Write-Host "-- Punktfunk's games: $((& curl.exe -sSk -H "Authorization: Bearer $token" $at/status | ConvertFrom-Json).games | ConvertTo-Json -Compress)" }
+    if ($at) { Write-Host "-- Punktfunk: $((Seen).seat | ConvertTo-Json -Compress) $((& curl.exe -sSk -H "Authorization: Bearer $token" $at/status | ConvertFrom-Json).games | ConvertTo-Json -Compress)" }
     throw "NOT SO: $what"
 }
 function Until($seconds, [scriptblock]$so) {
@@ -124,7 +124,7 @@ static class Game {
 Copy-Item "$version\Longshot.exe" "$version\builds\default\longshot-game.exe"
 $rehearsal = 'D:\SteamLibrary\steamapps\common\Rehearsal'
 Copy-Item "$version\Longshot.exe" "$rehearsal\rehearsal.exe"
-New-Item -ItemType Directory "$rehearsal\Engine\Plugins" | Out-Null
+New-Item -ItemType Directory "$rehearsal\Engine\Plugins", "$rehearsal\Engine\Binaries" | Out-Null   # one of Unreal's
 Set-Content "$rehearsal\Engine\Plugins\sl.dlss_g.dll" 'the name says that it brings frame generation'
 & icacls.exe $rehearsal /grant '*S-1-5-11:(OI)(CI)M' /T /Q | Out-Null   # as Steam's libraries are
 $own = @{ Games = 'D:\Games'; Only = 'Switch 2\OOT Recompiled'; From = $PSScriptRoot }
@@ -145,6 +145,35 @@ $exe = ((Get-CimInstance Win32_Service -Filter "Name='PunktfunkHost'").PathName 
 $token = (Get-Content "$env:ProgramData\punktfunk\mgmt-token" -Raw).Trim() -replace '^.*=', ''
 $at = ((Get-Content "$env:ProgramData\punktfunk\mgmt-endpoint" -Raw).Trim() -replace '^.*=', '') + '/api/v1'
 Must "Punktfunk is at $at" ($at -eq "https://127.0.0.1:$(if ($BesideSunshine) { 47991 } else { 47990 })/api/v1")
+
+Write-Host '== a game at the size of the TV'
+$fit = [Reflection.Assembly]::LoadFile('C:\ProgramData\LumaGame\play.exe').GetType('Fit')
+function Of-Fit($name, $values) { $fit.GetMethod($name, [Reflection.BindingFlags]'NonPublic,Static').Invoke($null, [object[]]$values) }
+$big = New-Object Drawing.Size 3840, 2160
+foreach ($one in @(
+    @('Unreal', "ResolutionSizeX=1280`r`nResolutionSizeY=720`r`nWindowPosX=-1`r`nDesiredScreenWidth=1280`r`nDesiredScreenHeight=720`r`nsg.ShadowQuality=3", "ResolutionSizeX=3840`r`nResolutionSizeY=2160`r`nWindowPosX=-1`r`nDesiredScreenWidth=3840`r`nDesiredScreenHeight=2160`r`nsg.ShadowQuality=3"),
+    @('Creation', "iShadowMapResolution=2048`niSize H=1440`niSize W=2560", "iShadowMapResolution=2048`niSize H=2160`niSize W=3840"),
+    @('CryEngine', '<Attr name="r_Width" value="2560"/><Attr name="r_Height" value="1440"/>', '<Attr name="r_Width" value="3840"/><Attr name="r_Height" value="2160"/>'),
+    @('RAGE', '<screenWidth value="1920" /> <screenHeight value="1080" /> <refreshRateNumerator value="60" />', '<screenWidth value="3840" /> <screenHeight value="2160" /> <refreshRateNumerator value="60" />'),
+    @('JSON', '{ "minWidth": 640, "minHeight": 480, "width": 1920, "height": 1080, "fov": 90 }', '{ "minWidth": 640, "minHeight": 480, "width": 3840, "height": 2160, "fov": 90 }'),
+    @('one word', "resolution = 1920x1080`nvolume=100", "resolution = 3840x2160`nvolume=100"))) {
+    Must "the size is found and changed in settings as $($one[0]) writes them" ((Of-Fit InSize @($one[1], $big)) -ceq $one[2])
+}
+Must 'settings that name no size stay as they are' ((Of-Fit InSize @("TextureWidth=1024`nTextureHeight=1024`nvolume=7", $big)) -ceq "TextureWidth=1024`nTextureHeight=1024`nvolume=7")
+$grey32 = [Drawing.Imaging.PixelFormat]::Format32bppRgb
+$chance = New-Object Random 7
+$fine = New-Object Drawing.Bitmap 1026, 24, $grey32
+for ($y = 0; $y -lt 24; $y++) { for ($x = 0; $x -lt 1026; $x++) { $grey = $chance.Next(256); $fine.SetPixel($x, $y, [Drawing.Color]::FromArgb($grey, $grey, $grey)) } }
+function Steps($picture) { $fit.GetMethod('Steps', [Reflection.BindingFlags]'NonPublic,Static').Invoke($null, [object[]]@($picture.PSObject.BaseObject, 3840, 0)) }
+Must 'a picture drawn at the size of the screen is known as that' ((Steps $fine) -le 5)
+Must 'and black says nothing' ([double]::IsNaN((Steps (New-Object Drawing.Bitmap 1026, 24, $grey32))))
+foreach ($wide in 1280, 1920, 2560, 3200) {
+    $by = 3840 / $wide
+    $spread = New-Object Drawing.Bitmap 1026, 24, $grey32; $draw = [Drawing.Graphics]::FromImage($spread); $draw.InterpolationMode = 'Bilinear'; $draw.PixelOffsetMode = 'Half'
+    $draw.DrawImage($fine, (New-Object Drawing.RectangleF 0, 0, (1026 * $by), (24 * $by)), (New-Object Drawing.RectangleF 0, 0, 1026, 24), 'Pixel'); $draw.Dispose()
+    $is = Steps $spread
+    Must "one of $wide points that is spread over 3840 is known as that ($is)" ($is -ge 10)
+}
 function Seen { (& curl.exe -sSk -H "Authorization: Bearer $token" $at/profiles | ConvertFrom-Json) | ForEach-Object { $_ } | Where-Object display_name -eq 'Game' }
 # The states LumaGame reads (`account` in game/engines/punktfunk/src/library.rs).
 Must 'Punktfunk waits for the account to sign in' ((Seen).seat.state -eq 'unavailable' -and (Seen).seat.detail_id -eq 'seatline_sign_in_once')
@@ -404,7 +433,7 @@ Rest-Anew
 Must 'the PC runs at full speed while the TV plays' (Until 30 { (powercfg /getactivescheme) -match '8c5e7fda' })
 To-Start 'steam:400'
 Ask launch
-Must 'Steam is asked for it, without its own window' (Until 30 { (Get-Content C:\Users\Public\steam.txt -ErrorAction SilentlyContinue) -eq '-silent -applaunch 400' })
+Must 'Steam is asked for it, in the size of the screen and without its own window' (Until 30 { (Get-Content C:\Users\Public\steam.txt -ErrorAction SilentlyContinue) -eq '-silent -applaunch 400 -ResX=1024 -ResY=768' })
 Must 'the game runs' (Until 30 { (Open rehearsal).Count -eq 1 })
 $kind = if (Noted '"400" "single"') { 'single' } else { 'online' }   # the shop may have answered since the list was looked at
 Must 'it is on the TV and in front' (Until 30 { Noted 'the game is on the TV, in front' })

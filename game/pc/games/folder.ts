@@ -60,6 +60,8 @@ export interface Found {
   game: Game;
   /** What to look the game up by, for what its folder does not say: its name, and the year its console's games begin. */
   lookUp?: { name: string; since: number };
+  /** Another way to play the game before it, which keeps the name it has here. */
+  way?: boolean;
 }
 /** `game.json` in a game's folder: whatever the folder cannot tell. */
 export interface Note {
@@ -149,14 +151,15 @@ function gamesIn(root: string, dir: string, shelf: string, own: boolean, streaml
   const icon = iconOf(dir, start.program);
   // An id SteamGridDB has no game under keeps its plugin from searching by name.
   const sgdb = own ? "0" : special?.sgdb;
+  const id = `${squash(title).slice(0, 40)}-${createHash("sha256").update(where).digest("hex").slice(0, 8)}`;
   const found: Found = {
     game: {
-      id: `${squash(title).slice(0, 40)}-${createHash("sha256").update(where).digest("hex").slice(0, 8)}`,
+      id,
       title,
       platform,
       // The TV takes the icon from `header`, which it uses for nothing else (`convert` in game/engines/punktfunk/src/library.rs).
       art: { ...special?.art, ...pictures(dir), ...(icon && { header: icon }) },
-      start: words(start),
+      start: words(id, start),
       ...(sgdb && { ids: { sgdb } }),
       ...(said.description && { description: said.description }),
       ...(said.developer && { developer: said.developer }),
@@ -167,11 +170,12 @@ function gamesIn(root: string, dir: string, shelf: string, own: boolean, streaml
     },
     ...(!own && !said.description && { lookUp: { name: title, since: CONSOLES.find(([shown]) => shown === platform)?.[1] ?? 0 } }),
   };
-  const ways = (special?.ways ?? []).map((way) => ({ ...found, game: { ...found.game, id: `${found.game.id}-${way.id}`, title: way.title, start: words(way.start) } }));
+  const ways = (special?.ways ?? []).map((way) => ({ ...found, way: true, game: { ...found.game, id: `${id}-${way.id}`, title: way.title, start: words(id, way.start) } }));
   return [found, ...ways];
 }
 
-const words = (start: Start): string[] => [...(start.env ?? []), start.program, ...start.args];
+/** `LUMAGAME_ID` tells what starts the game (../play.cs) which one of the TV's list it is. */
+const words = (id: string, start: Start): string[] => [`LUMAGAME_ID=own-games:${id}`, ...(start.env ?? []), start.program, ...start.args];
 
 /** Where a folder is in the games folder, spelled one way. */
 const relative = (root: string, dir: string): string => path.relative(root, dir).split(path.sep).join("/").toLowerCase();

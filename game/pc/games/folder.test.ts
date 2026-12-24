@@ -89,16 +89,16 @@ test("Longshot is listed as the game it is and started the one way its guide all
   expect([game.title, game.platform, game.ids]).toEqual(["The Legend of Zelda: Ocarina of Time", "Switch 2", { sgdb: "5532594" }]);
   expect(lookUp).toEqual({ name: "The Legend of Zelda: Ocarina of Time", since: 2025 });
   // `--profile` first: that is how Longshot knows it is to play.
-  expect(game.start.slice(0, 3)).toEqual([path.join(newest, "Longshot.exe"), "--profile", profile]);
+  expect(game.start.slice(0, 4)).toEqual([`LUMAGAME_ID=own-games:${game.id}`, path.join(newest, "Longshot.exe"), "--profile", profile]);
   // Where its launcher keeps the graphics programs it made ready, once it did.
   put(`${dir}/Longshot/cache/longshot-builder/shaders/made`);
   const [prepared] = games(root).games;
-  expect(prepared!.game.start.slice(0, 3)).toEqual([
+  expect(prepared!.game.start.slice(1, 4)).toEqual([
     `LONGSHOT_CACHE=${path.join(root, dir, "Longshot/cache/longshot-builder")}`,
     "RX_VK_LOAD=create",
     path.join(newest, "Longshot.exe"),
   ]);
-  const sets = game.start.slice(3);
+  const sets = game.start.slice(4);
   expect(sets.every((set) => /^--set=system\/[^,]+(,system\/[^,]+)*$/.test(set))).toBe(true);
   expect(sets.join()).toContain("system/graphics:output_res=3840x2160");
   // Punktfunk hands a program at most 32, each of at most 256 characters.
@@ -110,7 +110,7 @@ test("Longshot is listed as the game it is and started the one way its guide all
   put("Switch 2/Alone/Longshot.exe");
   put("Switch 2/Alone/builds/default/longshot-game.exe");
   const alone = games(root, ["Switch 2/Alone"]).games[0]!.game;
-  expect(alone.start[0]).toBe(path.join(root, "Switch 2/Alone/Longshot.exe"));
+  expect(alone.start[1]).toBe(path.join(root, "Switch 2/Alone/Longshot.exe"));
   expect(alone.start).not.toContain("--profile");
 });
 
@@ -120,12 +120,13 @@ test("with Nvidia's files at hand Longshot is listed once for each way to play i
   const files = path.dirname(put("streamline/sl.interposer.dll"));
   const [sharp, smooth, traced] = games(root, ["Switch 2/Alone"], files).games.map(({ game }) => game);
   expect([smooth!.id, traced!.id]).toEqual([`${sharp!.id}-120`, `${sharp!.id}-rt`]);
-  expect([smooth!.title, traced!.title]).toEqual([`${sharp!.title} (120 fps)`, `${sharp!.title} (ray tracing)`]);
+  expect([smooth!.title, traced!.title]).toEqual(["Zelda 120 fps", "Zelda ray tracing"]);
   expect([sharp, smooth, traced].map((way) => way!.start.join().match(/:frame_generation=(\d)/)![1])).toEqual(["0", "2", "2"]);
   for (const way of [smooth, traced]) {
-    expect(way!.start[0]).toBe(sharp!.start[0]!);
+    // The size it is drawn at is one game's, whichever way it is played.
+    expect(way!.start.slice(0, 2)).toEqual(sharp!.start.slice(0, 2));
     expect([way!.start.length <= 32, ...way!.start.map((word) => word.length <= 256)]).not.toContain(false);
-    expect(way!.start.slice(1).every((set) => /^--set=system\/[^,]+(,system\/[^,]+)*$/.test(set))).toBe(true);
+    expect(way!.start.slice(2).every((set) => /^--set=system\/[^,]+(,system\/[^,]+)*$/.test(set))).toBe(true);
   }
 });
 
@@ -155,7 +156,7 @@ test("game.json says what the folder cannot, and starts nothing outside it", () 
   put("PC/Tool/bin/run.exe");
   put("PC/Tool/game.json", JSON.stringify({ title: "My Tool", program: "bin/run.exe", arguments: ["--full", "1"], year: 2026, console: "Arcade" }));
   expect(games(root).games[0]!.game).toMatchObject({
-    title: "My Tool", platform: "Arcade", release_year: 2026, start: [path.join(dir, "bin", "run.exe"), "--full", "1"],
+    title: "My Tool", platform: "Arcade", release_year: 2026, start: [expect.stringMatching(/^LUMAGAME_ID=own-games:mytool-/), path.join(dir, "bin", "run.exe"), "--full", "1"],
   });
   put("PC/Tool/game.json", JSON.stringify({ program: "../../evil.exe" }));
   put("evil.exe");

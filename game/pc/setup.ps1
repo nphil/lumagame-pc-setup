@@ -476,7 +476,7 @@ if ($exe) {
     $resting = "$env:ProgramData\LumaGame"
     $program = "$resting\rest.exe"
     $beside = "$resting\play.exe"   # a copy, which stands beside a game
-    $sources = 'rest.cs', 'play.cs', 'frames.cs', 'pad.cs', 'native.cs'
+    $sources = 'rest.cs', 'play.cs', 'frames.cs', 'fit.cs', 'pad.cs', 'native.cs'
     $tvScreen = 'Punktfunk'   # how the display adapter is called that it makes for the TV
     $sources | ForEach-Object { Fetch $_ "$env:TEMP\$_" }
     $its = "$env:COMPUTERNAME\$Name"

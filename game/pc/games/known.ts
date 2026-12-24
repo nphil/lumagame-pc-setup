@@ -20,6 +20,7 @@ export interface Known {
 export interface Way {
   /** Behind the game's own id, for as long as the way is offered. */
   id: string;
+  /** Short, so that a list shows all of it. Punktfunk leaves out what stands in brackets. */
   title: string;
   start: Start;
 }
@@ -51,8 +52,8 @@ export function known(dir: string, streamline = STREAMLINE): Known | null | unde
       start,
       ways: fs.existsSync(streamline)
         ? [
-            { id: "120", title: `${title} (120 fps)`, start: longshot(dir, SMOOTH)! },
-            { id: "rt", title: `${title} (ray tracing)`, start: longshot(dir, RAY_TRACING)! },
+            { id: "120", title: "Zelda 120 fps", start: longshot(dir, SMOOTH)! },
+            { id: "rt", title: "Zelda ray tracing", start: longshot(dir, RAY_TRACING)! },
           ]
         : [],
     }

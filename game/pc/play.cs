@@ -251,10 +251,18 @@ class Game {
         this.command = command;
         for (start = command; Setting.IsMatch(start); start = After(start)) { }
         Folder = Path.GetDirectoryName(Program()) + "\\";
+        var named = Regex.Match(command, "\"?LUMAGAME_ID=([^\" ]+)");
+        id = named.Success ? named.Groups[1].Value : Program();
     }
 
     protected string Folder { get; set; }
     protected virtual bool MayHaveFrames { get { return true; } }
+    /// What the app and the TV know it by.
+    protected virtual string Id { get { return id; } }
+    /// What goes behind its program so that it draws at the TV's size.
+    protected string Behind { get; private set; }
+    Fit fit;
+    readonly string id;
     string Program() { return start.Substring(0, start.Length - After(start).Length).Trim(' ', '"'); }
 
     /// `steam NUMBER KIND FOLDER` is a game of Steam's, anything else a program with its arguments.
@@ -315,6 +323,9 @@ class Game {
         answered = IntPtr.Zero;
         Frames.TakeBack(Folder);
         Frames.Complete(Folder);
+        var tv = Native.Screens().Find(s => s.Tv);
+        fit = new Fit(Id, Folder);
+        Behind = tv.Tv ? fit.Prepare(tv.At.Size) : "";
         Open();
     }
 
@@ -323,7 +334,7 @@ class Game {
             var set = Setting.Match(line);
             Environment.SetEnvironmentVariable(set.Groups["name"].Value, set.Groups["value"].Value);
         }
-        Run(Program(), After(start), true);
+        Run(Program(), After(start) + Behind, true);
     }
 
     protected void Run(string program, string arguments, bool isTheGame) {
@@ -411,6 +422,7 @@ class Game {
         bool isIt = Fills || there && !Native.IsAside(window) && Native.Awake() - small > Small;
         if (isIt && !WasThere) IsThere(Native.OwnerOf(window));
         if (WasThere && loaded != true && Native.Awake() - arrived < TimeSpan.FromMinutes(1)) SeeWhatItLoaded();
+        if (isIt && fit != null && front == window) fit.Look(Native.Awake() - arrived, tv);
         return isIt;
     }
 
@@ -495,7 +507,10 @@ class Game {
     protected virtual void ShowShop() { }
 
     /// It is over: nothing of a start that came to nothing stays open, and its files are free.
-    public virtual void Clear() { if (program != null && MayHaveFrames) Frames.Give(program, brings, loaded); }
+    public virtual void Clear() {
+        if (program != null && MayHaveFrames) Frames.Give(program, brings, loaded);
+        if (WasThere && fit != null) fit.Learn();
+    }
 
     /// How far its shop is with bringing it up to date, in percent; -1 while it does not.
     public virtual int Updated() { return -1; }
@@ -604,6 +619,7 @@ class SteamGame : Game {
     }
 
     protected override bool MayHaveFrames { get { return mayStandStill; } }
+    protected override string Id { get { return "steam:" + number; } }
 
     static bool Guarded(string folder, int deep) {
         try {
@@ -625,7 +641,7 @@ class SteamGame : Game {
             Quit(TimeSpan.FromSeconds(5));
         }
         NoteWhatIsIn();
-        Run(steam, "-silent " + (number.Length > 10 ? "steam://rungameid/" : "-applaunch ") + number, false);
+        Run(steam, "-silent " + (number.Length > 10 ? "steam://rungameid/" + number : "-applaunch " + number + Behind), false);
     }
 
     /// Steam has an administrator put in the Visual C++ a game is built on, and nobody in front of the TV is one. It goes by a list of its own,

@@ -29,7 +29,8 @@ const plugin = defineLibraryPlugin({
       const answers = new Answers(pluginStateDir("own-games"));
       return yield* Effect.promise(async () => {
         const entries = [];
-        for (const { game, lookUp } of found) entries.push(entry({ ...game, ...(lookUp && (await answers.about(lookUp.name, lookUp.since))) }));
+        for (const { game, lookUp, way } of found)
+          entries.push(entry({ ...game, ...(lookUp && (await answers.about(lookUp.name, lookUp.since))), ...(way && { title: game.title }) }));
         return entries;
       });
     }),
