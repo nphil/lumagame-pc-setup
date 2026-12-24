@@ -88,7 +88,7 @@ const ALWAYS = [
 /** 60 frames, the console's, each one drawn by the game: the sharpest picture, and nothing between the stick and what it does. */
 const SHARP = [
   ...ALWAYS,
-  "system/graphics:resolution=83%",
+  "system/graphics:resolution=92%",
   "system/detail:view_distance_preset=6", // Extreme
   "system/graphics:vsync=0", // Auto: no wait and no tearing
   "system/graphics:frame_rate_cap=2", // 60

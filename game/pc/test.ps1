@@ -11,6 +11,7 @@ function Must($what, $so) {
     # What the companion wrote of this game and of the one before, and who runs in the account.
     foreach ($log in Get-ChildItem C:\Users\Game\AppData\Local\LumaGame\*.txt -ErrorAction SilentlyContinue) { Write-Host "-- $($log.Name)"; Get-Content $log | Write-Host }
     Get-Process -IncludeUserName -ErrorAction SilentlyContinue | Where-Object UserName -like '*\Game' | ForEach-Object { Write-Host "-- runs: $($_.Id) $($_.Name) $($_.MainWindowTitle)" }
+    if ($at) { Write-Host "-- Punktfunk's games: $((& curl.exe -sSk -H "Authorization: Bearer $token" $at/status | ConvertFrom-Json).games | ConvertTo-Json -Compress)" }
     throw "NOT SO: $what"
 }
 function Until($seconds, [scriptblock]$so) {
@@ -449,7 +450,7 @@ $build = "$version\builds\default"
 function Has-Frames { (Test-Path "$build\winmm.dll") -and (Test-Path "$build\sl.interposer.dll") }
 To-Start $zelda.id
 Ask launch
-Must 'Longshot runs with frame generation beside it' (Until 40 { (Open longshot-game).Count -eq 1 -and (Has-Frames) })
+Must 'Longshot runs with frame generation beside it' (Until 40 { (Open longshot-game).Count -eq 1 -and (Has-Frames) -and (State $zelda.id) -eq 'window' })
 Ask end
 Must 'and ends' (Until 40 { (Open longshot-game).Count -eq 0 -and (Open play).Count -eq 0 -and (State $zelda.id) -in '', 'exited' })
 Must 'it is on the list once for each way to play it' (Until 120 {
@@ -459,7 +460,7 @@ Remove-Item C:\Users\Public\ask.txt, C:\Users\Public\steam.txt
 Remove-Item $frames -Recurse
 Stop-Process -Name steam -Force
 Ask launch
-Must 'Longshot is as its makers give it once the owner took that back' (Until 40 { (Open longshot-game).Count -eq 1 -and -not (Test-Path "$build\winmm.dll") -and -not (Test-Path "$build\sl.interposer.dll") })
+Must 'Longshot is as its makers give it once the owner took that back' (Until 40 { (Open longshot-game).Count -eq 1 -and -not (Test-Path "$build\winmm.dll") -and -not (Test-Path "$build\sl.interposer.dll") -and (State $zelda.id) -eq 'window' })
 Ask end
 Must 'and ends once more' (Until 40 { (Open longshot-game).Count -eq 0 -and (Open play).Count -eq 0 -and (State $zelda.id) -in '', 'exited' })
 To-Start 'steam:400'
