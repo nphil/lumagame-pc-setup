@@ -2,11 +2,11 @@
   import { resolution, short } from '../lib/format.ts';
   import { store } from '../lib/store.svelte.ts';
   import type { Game } from '../lib/types.ts';
+  import { stepText } from '../lib/updates.ts';
   import Button from '../ui/Button.svelte';
   import Cover from '../ui/Cover.svelte';
   import Icon from '../ui/Icon.svelte';
   import type { IconName } from '../ui/icons.ts';
-  import Switch from '../ui/Switch.svelte';
 
   let picked = $state<string | null>(null);
   let broken = $state<Record<string, boolean>>({});
@@ -19,7 +19,6 @@
       games?.toSorted((a, b) => (b.last_played ?? 0) - (a.last_played ?? 0))[0],
   );
   const part = $derived(store.data.parts?.find((p) => p.id === game?.part && p.state === 'update' && p.can.includes('update')));
-  const chosen = $derived(game ? ((store.busy[`way:${game.id}`] as string | undefined) ?? game.way) : '');
 
   const WAY_ICONS: Record<string, IconName> = { '': 'sun', '120': 'zap', rt: 'sparkles' };
 
@@ -28,14 +27,11 @@
       return { icon: 'circle-check', text: resolution(size.drawn) === '4K' ? 'Really drawn in 4K' : `Drawn at full size, ${resolution(size.drawn)}` };
     if (size.state === 'small' && size.drawn)
       return { icon: 'warning', text: `Drawn at ${resolution(size.drawn)}${size.wanted ? `, not ${resolution(size.wanted)}` : ''}` };
+    if (size.state === 'small') return { icon: 'warning', text: 'Drawn smaller than the TV' };
     return { icon: 'clock', text: 'Not measured yet. Play it once.' };
   }
 
   const url = (path: string | undefined) => (path && !broken[path] ? path : undefined);
-  function choose(way: string) {
-    if (game && way !== chosen)
-      store.act(`way:${game.id}`, `/games/${encodeURIComponent(game.id)}`, { method: 'PATCH', body: { way }, topic: 'games', asked: way });
-  }
 </script>
 
 {#if !games}
@@ -63,64 +59,32 @@
     <p class="size {game.size.state}"><Icon name={size.icon} />{size.text}</p>
 
     {#if game.ways.length > 1}
-      <div class="ways" role="radiogroup" aria-label="Way to play">
+      <ul class="ways" aria-label="Ways to play">
         {#each game.ways as way (way.id)}
-          <button
-            type="button"
-            role="radio"
-            aria-checked={chosen === way.id}
-            aria-busy={store.busy[`way:${game.id}`] === way.id}
-            disabled={!store.mayChange}
-            onclick={() => choose(way.id)}
-          >
+          <li>
             <span class="way-name"><Icon name={WAY_ICONS[way.id] ?? 'gauge'} />{way.name}</span>
             <span class="way-line">{way.line}</span>
-          </button>
+          </li>
         {/each}
-      </div>
-      <p class="why" role="alert">{store.refused[`way:${game.id}`] ?? ''}</p>
+      </ul>
+      <p class="choose">You choose on the TV.</p>
     {/if}
 
     {#if part}
+      {const wrong = $derived(store.refused[`part:${part.id}`] ?? (part.progress ? null : part.failed))}
       <div class="setting">
         <span class="words">
           <span class="name">Update for {short(part)}</span>
-          <span class={['line num', { alert: store.refused[`part:${part.id}`] }]}>{store.refused[`part:${part.id}`] ?? `${part.installed} → ${part.newest}`}</span>
+          <span class={['line num', { alert: wrong }]}>{wrong ?? (part.progress ? stepText(part.progress) : `${part.installed} → ${part.newest}`)}</span>
         </span>
         {#if store.mayChange}
-          <Button tone="soft" icon="arrow-down" text="Update" busy={`part:${part.id}` in store.busy} onclick={() => store.update([part.id])} />
+          <span class={{ away: part.progress }}>
+            <Button tone="soft" icon="arrow-down" text="Update" busy={`part:${part.id}` in store.busy} onclick={() => store.update([part.id])} />
+          </span>
         {/if}
       </div>
     {/if}
 
-    {#each game.settings as setting (setting.key)}
-      {const key = $derived(`setting:${game.id}:${setting.key}`)}
-      <div class="setting">
-        <span class="words">
-          <span class="name">{setting.name}</span>
-          {#if store.refused[key] ?? setting.note}
-            <span class={['line', { alert: store.refused[key] }]} role={store.refused[key] ? 'alert' : undefined}>{store.refused[key] ?? setting.note}</span>
-          {/if}
-        </span>
-        {#if setting.kind === 'switch'}
-          <Switch
-            label={setting.name}
-            on={Boolean(store.busy[key] === undefined ? setting.value : store.busy[key] === 'on')}
-            busy={key in store.busy}
-            disabled={!store.mayChange}
-            onchange={(on) =>
-              store.act(key, `/games/${encodeURIComponent(game.id)}`, {
-                method: 'PATCH',
-                body: { settings: { [setting.key]: on } },
-                topic: 'games',
-                asked: on ? 'on' : 'off',
-              })}
-          />
-        {:else}
-          <span class="value">{String(setting.value)}</span>
-        {/if}
-      </div>
-    {/each}
   </article>
 
   <h3>Your games</h3>
@@ -137,6 +101,10 @@
 {/if}
 
 <style>
+  .away {
+    visibility: hidden;
+  }
+
   .empty {
     padding: var(--lu-space-7) var(--lu-inset-card);
     color: var(--lu-ink-2);
@@ -206,31 +174,17 @@
     display: grid;
     grid-template-columns: repeat(auto-fit, minmax(min(100%, 9.5rem), 1fr));
     gap: var(--lu-space-2);
+    padding: 0;
+    list-style: none;
   }
 
-  .ways button {
+  .ways li {
     display: grid;
     align-content: start;
     gap: var(--lu-space-1);
-    min-height: var(--lu-target);
     padding: var(--lu-space-3) min(var(--lu-space-4), 3vw);
-    text-align: left;
     border-radius: var(--lu-radius-row);
     background: var(--lu-well);
-    border: 1px solid transparent;
-    transition:
-      background-color var(--lu-motion-card) var(--lu-ease),
-      box-shadow var(--lu-motion-focus) var(--lu-ease);
-  }
-
-  .ways button[aria-checked='true'] {
-    background: var(--lu-raised);
-    border-color: var(--lu-edge-raised);
-    box-shadow: var(--lu-shadow-raised);
-  }
-
-  .ways button[aria-busy='true'] .way-name {
-    color: var(--lu-accent-text);
   }
 
   .way-name {
@@ -246,13 +200,9 @@
     font-size: var(--lu-type-caption);
   }
 
-  [aria-checked='true'] .way-line {
-    color: var(--lu-ink);
-  }
-
-  .why {
-    min-height: 1.5rem;
-    color: var(--lu-danger);
+  .choose {
+    padding-block: var(--lu-space-2);
+    color: var(--lu-ink-2);
     font-size: var(--lu-type-label);
   }
 
@@ -289,7 +239,7 @@
     padding: var(--lu-space-6) var(--lu-inset-card) var(--lu-space-3);
   }
 
-  ul {
+  h3 + ul {
     display: grid;
     grid-template-columns: repeat(auto-fill, minmax(min(100%, 7rem), 1fr));
     gap: var(--lu-space-4) var(--lu-space-3);
@@ -297,7 +247,7 @@
     list-style: none;
   }
 
-  ul button {
+  h3 + ul button {
     display: grid;
     gap: var(--lu-space-2);
     width: 100%;
@@ -317,18 +267,18 @@
       box-shadow var(--lu-motion-focus) var(--lu-ease);
   }
 
-  ul button[aria-pressed='true'] {
+  h3 + ul button[aria-pressed='true'] {
     color: var(--lu-ink);
   }
 
-  ul button[aria-pressed='true'] .cover {
+  h3 + ul button[aria-pressed='true'] .cover {
     border-color: var(--lu-edge-raised);
     box-shadow: var(--lu-shadow-raised);
     transform: translateY(-3px);
   }
 
   @media (hover: hover) {
-    ul button:hover .cover {
+    h3 + ul button:hover .cover {
       transform: translateY(-3px);
     }
   }

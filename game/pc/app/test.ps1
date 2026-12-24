@@ -470,6 +470,49 @@ Must 'Undo switches it off again' ($got.Status -eq 200 -and -not (Test-Path "$fr
 Must 'and that is a change of its own' (@($got.Json | ForEach-Object { $_ }).Count -eq 3)
 Must 'on once more' ((Ask '/api/v1/parts/frames/on' @($window + '-X', 'POST')).Status -eq 200 -and (Test-Path "$frames\MFGUnlocker.dll"))
 
+Write-Host '== an update of frame generation, and Undo =='
+# The real release before the newest: from here to the end of this part it is the maker's own files that are moved.
+Invoke-WebRequest 'https://github.com/dashdogy/MFG-Unlocker/releases/download/v1.8.0/MFGUnlocker-v1.8.0.zip' -OutFile "$work\unlocker.zip" -UseBasicParsing
+Expand-Archive "$work\unlocker.zip" "$work\unlocker" -Force
+Copy-Item "$work\unlocker\MFGUnlocker.dll" "$frames\MFGUnlocker.dll" -Force
+$old = (Get-FileHash "$frames\MFGUnlocker.dll").Hash
+function Frames { @((Ask '/api/v1/parts' $window).Json | ForEach-Object { $_ } | Where-Object id -eq 'frames')[0] }
+# Waits until nothing runs on the part and it has this version.
+function Settled($version) { Until 180 { $part = Frames; if ($part.failed) { throw "NOT SO: the update works ($($part.failed))" }; $null -eq $part.progress -and $part.installed -eq $version } }
+$played = Get-Content -Raw "$work\status.json"
+function Nobody-Plays { [IO.File]::WriteAllText("$work\status.json", '{"video_streaming":false,"stream":null,"sessions":[],"games":[]}') }
+# The newest versions are not asked about while somebody plays.
+Nobody-Plays
+$got = Ask '/api/v1/parts/check' @($window + '-X', 'POST')
+$newest = (Frames).newest
+Must "$newest is the newest ($($got.Status))" ($got.Status -eq 200 -and $newest -and $newest -ne '1.8.0')
+Must 'and 1.8.0 is in use' (Until 20 { (Frames).installed -eq '1.8.0' })
+[IO.File]::WriteAllText("$work\status.json", $played)
+$got = Ask '/api/v1/parts/frames/update' $window -body @{ version = $newest }
+Must "nothing is updated while somebody plays ($($got.Status) $($got.Text))" ($got.Status -eq 409 -and (Get-FileHash "$frames\MFGUnlocker.dll").Hash -eq $old)
+Nobody-Plays
+$got = Ask '/api/v1/parts/frames/update' $window -body @{ version = '0.0.1' }
+Must "nor to a version that is not the newest ($($got.Status))" ($got.Status -eq 409)
+$got = Ask '/api/v1/parts/frames/update' $window -body @{ version = $newest }
+Must "the update is taken on ($($got.Status) $($got.Text))" ($got.Status -eq 200)
+Must "and puts $newest in" (Settled $newest)
+Must 'which is another file' ((Get-FileHash "$frames\MFGUnlocker.dll").Hash -ne $old)
+Must 'Undo is offered' (@((Frames).can) -contains 'undo')
+Must 'the list of changes has it, with its Undo' (Until 20 {
+        $change = @((Ask '/api/v1/changes' $window).Json | ForEach-Object { $_ })[0]
+        "$($change.what) | $($change.detail) | $($change.from) | $($change.to) | $($change.undo)" -eq "Frame generation | Updated | 1.8.0 | $newest | True"
+    })
+$got = Ask '/api/v1/parts/frames/undo' @($window + '-X', 'POST')
+Must "Undo is taken on ($($got.Status) $($got.Text))" ($got.Status -eq 200)
+Must 'and puts 1.8.0 back' (Settled '1.8.0')
+Must 'the very file it was' ((Get-FileHash "$frames\MFGUnlocker.dll").Hash -eq $old)
+Must 'which is a change of its own, and the update has no Undo any more' (Until 20 {
+        $two = @((Ask '/api/v1/changes' $window).Json | ForEach-Object { $_ })[0..1]
+        "$($two[0].detail) $($two[0].from) $($two[0].to) $($two[0].undo), $($two[1].detail) $($two[1].undo)" -eq "Update undone $newest 1.8.0 False, Updated False"
+    })
+Must 'nothing of the download is left' (-not (Test-Path "$helper\update"))
+[IO.File]::WriteAllText("$work\status.json", $played)
+
 Write-Host '== 7: restarts =='
 $devices = DeviceIds $window
 $changes = ChangeIds $window

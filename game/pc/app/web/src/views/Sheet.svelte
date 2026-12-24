@@ -17,6 +17,7 @@
   const tab = $derived<Tab>(ui.tab ?? 'games');
   const index = $derived(TABS.findIndex(([id]) => id === tab));
   const offline = $derived(store.link === 'offline');
+  const stale = $derived(offline && !store.restarting);
 
   let bar: HTMLDivElement;
   let body: HTMLDivElement;
@@ -45,7 +46,7 @@
     {/each}
   </div>
 
-  {#if offline && store.heard}
+  {#if stale && store.heard}
     <p class="stale">Last seen {ago(store.heard)}</p>
   {/if}
 

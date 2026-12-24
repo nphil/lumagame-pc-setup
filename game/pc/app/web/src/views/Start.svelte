@@ -6,8 +6,9 @@
   import Button from '../ui/Button.svelte';
   import Icon from '../ui/Icon.svelte';
 
-  const now = $derived(store.link === 'offline' ? null : store.data.now);
-  const say = $derived(headline(store.data, store.link, store.mayChange));
+  // While the PC app replaces itself the last readings stay: it is gone for seconds.
+  const now = $derived(store.link === 'offline' && !store.restarting ? null : store.data.now);
+  const say = $derived(headline(store.data, store.link, { mayUpdate: store.mayChange, restarting: store.restarting, seen: store.seen }));
   const readings = $derived(facts(now));
   const card = $derived(now?.card);
 
@@ -47,7 +48,7 @@
   </div>
 
   <div class="say">
-    <h1 class={{ long: say.title.length > 24 }} aria-live="polite">{say.title}</h1>
+    <h1 class={{ long: say.title.length > 24 || say.kind === 'updating' }} aria-live="polite">{say.title}</h1>
     <p class="sub">{say.sub}</p>
 
     <!-- One place for the one button (or the figures of a running game): it keeps its height. -->
@@ -72,7 +73,7 @@
         />
       {/if}
     </div>
-    <p class="why" role="alert">{refused}</p>
+    <p class="why" role="alert">{refused || say.trouble}</p>
 
     {#if playing}
       <p class="note num">{playing.note}</p>
@@ -105,6 +106,8 @@
   }
 
   h1 {
+    /* A smaller, long headline takes the same line as a short one. */
+    min-height: calc(1.12 * var(--lu-type-display));
     font-size: var(--lu-type-display);
     letter-spacing: -0.025em;
   }

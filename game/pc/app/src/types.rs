@@ -93,6 +93,17 @@ pub struct Part {
     pub checked: Option<Millis>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub game: Option<String>,
+    /// How far an update or its undo is, while one runs.
+    pub progress: Option<Progress>,
+    /// Why the last one did not work, until the next try.
+    pub failed: Option<String>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct Progress {
+    /// "Downloading", "Checking", "Building" or "Putting it in".
+    pub step: String,
+    pub percent: Option<u8>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
@@ -104,7 +115,6 @@ pub struct Game {
     pub art: Art,
     pub last_played: Option<Millis>,
     pub ways: Vec<Way>,
-    pub way: String,
     pub size: Size,
     pub part: Option<String>,
     pub settings: Vec<Setting>,

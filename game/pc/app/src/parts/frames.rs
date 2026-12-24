@@ -2,6 +2,7 @@
 
 use super::{Facts, Look, Module, Switch};
 use crate::helper::Job;
+use crate::helper::update::frames::LIST;
 use crate::store::Undo;
 use crate::versions::Source;
 
@@ -18,7 +19,7 @@ impl Module for FrameGeneration {
         "Frame generation"
     }
     fn what(&self) -> &'static str {
-        "Lets the RTX 3080 make every second picture"
+        "Nvidia's own, for Zelda and games that bring it"
     }
     fn look(&self, facts: &Facts) -> Option<Look> {
         let frames = facts.frames.as_ref()?;
@@ -26,7 +27,10 @@ impl Module for FrameGeneration {
         Some(Look { installed: Some(installed), off: !frames.on, can: if frames.on { &["off"] } else { &["on"] }, game: None })
     }
     fn source(&self, _: &Facts) -> Option<Source> {
-        Some(Source { url: "https://api.github.com/repos/dashdogy/MFG-Unlocker/releases/latest", pick: |v| v["tag_name"].as_str() })
+        Some(Source { url: LIST, pick: |v| v["tag_name"].as_str() })
+    }
+    fn updates(&self) -> bool {
+        true
     }
     fn switch(&self, on: bool) -> Option<Switch> {
         let (from, to) = if on { ("off", "on") } else { ("on", "off") };

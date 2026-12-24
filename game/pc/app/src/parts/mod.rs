@@ -6,6 +6,7 @@ mod driver;
 mod firmware;
 mod frames;
 mod longshot;
+mod scaling;
 mod shaders;
 mod stream;
 mod this;
@@ -31,6 +32,8 @@ pub struct Facts {
     pub shader_store: Option<bool>,
     /// The game started by Longshot and Longshot's version.
     pub longshot: Option<(String, String)>,
+    /// Lossless Scaling's, when it makes games smooth.
+    pub scaling: Option<String>,
 }
 
 #[derive(Deserialize, Default, Clone)]
@@ -74,13 +77,25 @@ pub trait Module: Sync {
     fn source(&self, _: &Facts) -> Option<Source> {
         None
     }
+    /// Whether the helper can put a newer one in (`helper/update`).
+    fn updates(&self) -> bool {
+        false
+    }
     fn switch(&self, _on: bool) -> Option<Switch> {
         None
     }
 }
 
-pub static ALL: [&dyn Module; 7] =
-    [&longshot::Longshot, &frames::FrameGeneration, &driver::Driver, &stream::Streaming, &shaders::ShaderStore, &this::ThisApp, &firmware::CardFirmware];
+pub static ALL: [&dyn Module; 8] = [
+    &longshot::Longshot,
+    &scaling::LosslessScaling,
+    &frames::FrameGeneration,
+    &driver::Driver,
+    &stream::Streaming,
+    &shaders::ShaderStore,
+    &this::ThisApp,
+    &firmware::CardFirmware,
+];
 
 pub fn module(id: &str) -> Option<&'static dyn Module> {
     ALL.iter().copied().find(|m| m.id() == id)
@@ -123,12 +138,14 @@ pub fn list(facts: &Facts, known: &mut Remembered, now: Millis) -> (Vec<Part>, b
                 installed: look.installed,
                 newest,
                 state: if look.off { "off" } else if update { "update" } else { "ok" }.into(),
-                can: look.can.iter().map(|c| c.to_string()).collect(),
+                can: look.can.iter().copied().chain(module.updates().then_some("update")).map(String::from).collect(),
                 minutes: None,
                 since: known.since,
                 // What has no release list was looked at just now.
                 checked: if has_source { known.checked } else { Some(now) },
                 game: look.game,
+                progress: None,
+                failed: None,
             })
         })
         .collect();
@@ -147,6 +164,7 @@ mod tests {
             frames: Some(Frames { on: false, installed: Some("1.8.1".into()) }),
             shader_store: Some(false),
             longshot: Some(("custom:z".into(), "4.3.0".into())),
+            scaling: Some("3.3.0".into()),
             firmware: None,
         }
     }
@@ -161,12 +179,13 @@ mod tests {
         assert_eq!(
             seen,
             [
-                ("longshot", "update", String::new()),
-                ("frames", "off", "on".into()),
+                ("longshot", "update", "update".into()),
+                ("scaling", "ok", String::new()),
+                ("frames", "off", "on,update".into()),
                 ("driver", "ok", String::new()),
                 ("stream", "ok", String::new()),
                 ("shader-store", "off", "on".into()),
-                ("lumagame", "ok", String::new()),
+                ("lumagame", "ok", "update".into()),
             ]
         );
         assert_eq!((parts[0].game.as_deref(), parts[0].checked, parts[0].since), (Some("custom:z"), Some(5), Some(10)));

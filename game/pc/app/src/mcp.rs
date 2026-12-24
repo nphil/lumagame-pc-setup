@@ -19,7 +19,7 @@ struct Message {
     params: Value,
 }
 
-fn tools() -> [(Scope, &'static str, &'static str, Value); 5] {
+fn tools() -> [(Scope, &'static str, &'static str, Value); 4] {
     let none = json!({ "type": "object", "properties": {}, "additionalProperties": false });
     let text = json!({ "type": "string" });
     [
@@ -45,25 +45,7 @@ fn tools() -> [(Scope, &'static str, &'static str, Value); 5] {
                 "additionalProperties": false
             }),
         ),
-        (
-            Scope::Change,
-            "set_way",
-            "Choose how a game is started when nothing else is asked for.",
-            json!({
-                "type": "object",
-                "properties": { "game": text, "way": { "type": "string", "description": "a way id from list_games; empty for the usual one" } },
-                "required": ["game", "way"],
-                "additionalProperties": false
-            }),
-        ),
     ]
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct SetWay {
-    game: String,
-    way: String,
 }
 
 fn call(app: &App, caller: &Caller, name: &str, arguments: Value) -> Result<Value, Fail> {
@@ -75,14 +57,9 @@ fn call(app: &App, caller: &Caller, name: &str, arguments: Value) -> Result<Valu
         "list_parts" => value(serde_json::to_value(app.parts())),
         "list_games" => value(serde_json::to_value(app.games()?)),
         "list_changes" => value(serde_json::to_value(app.changes())),
-        "suggest" => {
+        _ => {
             app.add_idea(&caller.by, serde_json::from_value::<NewIdea>(arguments).map_err(wrong)?)?;
             value(serde_json::to_value(app.ideas().last()))
-        }
-        _ => {
-            let set: SetWay = serde_json::from_value(arguments).map_err(wrong)?;
-            app.set_way(&caller.by, &set.game, &set.way)?;
-            Ok(json!({ "game": set.game, "way": set.way }))
         }
     }
 }
@@ -98,7 +75,7 @@ pub fn handle(app: &App, caller: &Caller, body: &[u8]) -> Reply {
         "initialize" => json!({
             "protocolVersion": message.params["protocolVersion"].as_str().unwrap_or(PROTOCOL),
             "capabilities": { "tools": {} },
-            "serverInfo": { "name": "lumagame-pc", "version": env!("CARGO_PKG_VERSION") },
+            "serverInfo": { "name": "lumagame-pc", "version": crate::VERSION },
         }),
         "ping" => json!({}),
         "tools/list" => {

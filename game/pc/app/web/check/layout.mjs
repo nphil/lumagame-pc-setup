@@ -117,7 +117,7 @@ async function check(label, screen, width, { zoom = 1, theme, scheme = 'dark', m
     const found = await b.js(`(${inPage})(${width})`);
     views++;
     // The unanswered scenarios drop requests on purpose.
-    const errors = /no-answer|last-seen/.test(screen.name) ? [] : b.errors.slice(before).filter((e) => !/status of (401|404|409)/.test(e));
+    const errors = /no-answer|last-seen|restarting/.test(screen.name) ? [] : b.errors.slice(before).filter((e) => !/status of (401|404|409)/.test(e));
     if (found.length || errors.length) problems.push(`${label}: ${[...found, ...errors].join('; ')}`);
   } catch (e) {
     problems.push(`${label}: ${e.message}`);

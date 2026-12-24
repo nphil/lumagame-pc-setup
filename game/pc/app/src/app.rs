@@ -15,9 +15,10 @@ use serde_json::Value;
 use tokio::sync::mpsc;
 
 use crate::auth::{FirstCode, Keys};
+use crate::helper::update::{Finished, Status as Updates};
 use crate::helper::{ArtKind, Helper, Job, LibGame, StreamState, image_type};
 use crate::parts::{self, Facts, Frames, Remembered};
-use crate::sample::Watch;
+use crate::sample::{Signal, Watch};
 use crate::store::{self, Journal, Undo, log, now_ms};
 use crate::types::*;
 use crate::versions::{self, Fetch};
@@ -178,6 +179,11 @@ pub struct App {
     /// One change at a time, so that the journal says what happened.
     changing: Mutex<()>,
     asked_again: Mutex<Option<Instant>>,
+    /// How updates stand, as the helper last said.
+    updates: Mutex<Updates>,
+    /// One look at them at a time, so that each finished one is noted once.
+    following: Mutex<()>,
+    pub update_started: Signal,
     pub watch: Watch,
 }
 
@@ -185,7 +191,7 @@ pub fn way_of(id: &str) -> Way {
     let (name, line) = match id {
         "120" => ("Smooth", "120 fps"),
         "rt" => ("Maximum graphics", "Ray tracing, 60 fps"),
-        _ => ("Sharp", "60 fps"),
+        _ => ("Sharp", "The game's own frames"),
     };
     Way { id: id.into(), name: name.into(), line: line.into() }
 }
@@ -216,8 +222,8 @@ fn game(lib: &LibGame) -> Game {
     let size = match lib.size {
         Some(s) => Size {
             wanted: Some(s.wanted),
-            drawn: Some(s.drawn),
-            state: if s.drawn[0] >= s.wanted[0] && s.drawn[1] >= s.wanted[1] { "right" } else { "small" }.into(),
+            drawn: s.drawn,
+            state: if s.right { "right" } else { "small" }.into(),
         },
         None => Size { wanted: None, drawn: None, state: "unknown".into() },
     };
@@ -229,7 +235,6 @@ fn game(lib: &LibGame) -> Game {
         art,
         last_played: lib.last_played,
         ways: lib.ways.iter().map(|w| way_of(w)).collect(),
-        way: lib.way.clone(),
         size,
         part: lib.longshot.as_ref().map(|_| "longshot".into()),
         settings: Vec::new(),
@@ -257,6 +262,9 @@ impl App {
             listeners: Mutex::new(Vec::new()),
             changing: Mutex::new(()),
             asked_again: Mutex::new(None),
+            updates: Mutex::default(),
+            following: Mutex::new(()),
+            update_started: Signal::default(),
             watch: Watch::default(),
         })
     }
@@ -381,6 +389,7 @@ impl App {
         cached(&self.facts, young, || {
             let card = self.machine.card();
             let stream: StreamState = self.ask(Job::StreamStatus {}).unwrap_or_default();
+            let library = self.library(Duration::from_secs(60)).unwrap_or_default();
             #[derive(Deserialize)]
             struct Shader {
                 on: bool,
@@ -392,7 +401,8 @@ impl App {
                 stream: stream.version,
                 frames: self.ask::<Frames>(Job::Frames { on: None }).ok(),
                 shader_store: self.ask::<Shader>(Job::ShaderStore { on: None }).ok().map(|s| s.on),
-                longshot: self.library(Duration::from_secs(60)).unwrap_or_default().into_iter().find_map(|g| Some((g.id, g.longshot?))),
+                longshot: library.iter().find_map(|g| Some((g.id.clone(), g.longshot.clone()?))),
+                scaling: library.iter().find_map(|g| g.scaling.clone()),
             })
         })
         .unwrap_or_default()
@@ -401,9 +411,18 @@ impl App {
     pub fn parts(&self) -> Vec<Part> {
         let facts = self.facts(Duration::from_secs(5));
         let mut known = lock(&self.known);
-        let (parts, learnt) = parts::list(&facts, &mut known, now_ms());
+        let (mut parts, learnt) = parts::list(&facts, &mut known, now_ms());
         if learnt {
             self.save("checked.json", &*known);
+        }
+        drop(known);
+        let updates = lock(&self.updates);
+        for part in &mut parts {
+            if updates.kept.contains_key(&part.id) {
+                part.can.push("undo".into());
+            }
+            part.progress = updates.running.as_ref().filter(|r| r.part == part.id).map(|r| r.progress.clone());
+            part.failed = updates.failed.get(&part.id).cloned();
         }
         parts
     }
@@ -474,10 +493,10 @@ impl App {
         lock(&self.journal).list()
     }
 
-    fn record(&self, by: &str, what: String, detail: Option<String>, from: &str, to: &str, back: Undo) -> Result<(), Fail> {
+    fn record(&self, by: &str, what: String, detail: Option<String>, from: &str, to: &str, back: Option<Undo>) -> Result<(), Fail> {
         let change = Change { id: String::new(), at: now_ms(), what, detail, by: by.into(), from: from.into(), to: to.into(), brought: None, undo: true };
         log(&format!("{by} changed {}: {from} to {to}", change.what));
-        lock(&self.journal).add(change, Some(back)).map_err(|e| Fail(500, format!("The change was made but could not be noted: {e}.")))?;
+        lock(&self.journal).add(change, back).map_err(|e| Fail(500, format!("The change was made but could not be noted: {e}.")))?;
         Ok(())
     }
 
@@ -494,8 +513,6 @@ impl App {
         let on = match action {
             "on" => true,
             "off" => false,
-            "update" => return fail(409, "This part cannot be updated from here yet."),
-            "undo" => return fail(409, "There is no update of this part to take back."),
             _ => return fail(404, "That cannot be done with a part."),
         };
         let Some(switch) = module.switch(on) else { return fail(409, "This part cannot be switched on or off.") };
@@ -506,32 +523,57 @@ impl App {
             return Ok(());
         }
         self.helper.ask(&switch.job).map_err(|why| Fail(409, why))?;
-        let noted = self.record(by, switch.what.into(), Some(switch.detail.into()), switch.from, switch.to, switch.back);
+        let noted = self.record(by, switch.what.into(), Some(switch.detail.into()), switch.from, switch.to, Some(switch.back));
         self.changed();
         noted
     }
 
-    pub fn set_way(&self, by: &str, id: &str, way: &str) -> Result<(), Fail> {
-        let _one = lock(&self.changing);
-        let library = self.library(Duration::ZERO).map_err(|why| Fail(409, why))?;
-        let Some(game) = library.iter().find(|g| g.id == id) else { return fail(404, "There is no such game.") };
-        if !game.ways.iter().any(|w| w == way) {
-            return fail(400, "This game cannot be played that way.");
+    /// Starts an update to the version the caller was shown, or with none takes the last one back. The helper
+    /// goes on with it, and `follow_updates` tells how.
+    pub fn update(&self, by: &str, id: &str, version: Option<&str>) -> Result<(), Fail> {
+        if parts::module(id).is_none() {
+            return fail(404, "There is no such part.");
         }
-        if game.way == way {
-            return Ok(());
+        let (part, by) = (id.to_string(), by.to_string());
+        let job = match version {
+            Some(version) => Job::Update { part, version: version.to_string(), by },
+            None => Job::UndoUpdate { part, by },
+        };
+        self.helper.ask(&job).map_err(|why| Fail(409, why))?;
+        // So that the answer shows it under way; the watcher goes on from here.
+        let _ = self.follow_updates();
+        self.update_started.raise();
+        Ok(())
+    }
+
+    /// Takes over from the helper how updates stand, and notes what was finished in the list of changes.
+    /// Returns whether one still runs.
+    pub fn follow_updates(&self) -> Result<bool, String> {
+        let _one = lock(&self.following);
+        let updates: Updates = self.ask(Job::Updates {})?;
+        let running = updates.running.is_some();
+        for done in &updates.finished {
+            self.note_update(done).map_err(|e| e.1)?;
         }
-        self.helper.ask(&Job::Way { game: id.into(), way: way.into() }).map_err(|why| Fail(409, why))?;
-        let noted = self.record(
-            by,
-            format!("How {} is played", game.title),
-            None,
-            &way_of(&game.way).name,
-            &way_of(way).name,
-            Undo::Way { game: id.into(), way: game.way.clone() },
-        );
-        self.changed();
-        noted
+        let noted = updates.finished.last().map(|done| done.n);
+        *lock(&self.updates) = updates;
+        match noted {
+            Some(upto) => {
+                self.helper.ask(&Job::UpdatesSeen { upto })?;
+                self.changed();
+            }
+            None => self.publish_parts(),
+        }
+        Ok(running)
+    }
+
+    fn note_update(&self, done: &Finished) -> Result<(), Fail> {
+        let what = parts::module(&done.part).map_or(done.part.as_str(), |m| m.name());
+        let back = Undo::Update { part: done.part.clone() };
+        // Only the newest update of a part can be taken back.
+        lock(&self.journal).retire(&back).map_err(|e| Fail(500, format!("The list of changes could not be written: {e}.")))?;
+        let detail = if done.undo { "Update undone" } else { "Updated" };
+        self.record(&done.by, what.into(), Some(detail.into()), &done.from, &done.to, (!done.undo).then_some(back))
     }
 
     /// Takes a change back, which is a change itself and can be taken back.
@@ -541,15 +583,12 @@ impl App {
         let (job, forward) = match &back {
             Undo::ShaderStore { on } => (Job::ShaderStore { on: Some(*on) }, Undo::ShaderStore { on: !on }),
             Undo::Frames { on } => (Job::Frames { on: Some(*on) }, Undo::Frames { on: !on }),
-            Undo::Way { game, way } => {
-                let now = self.library(Duration::ZERO).map_err(|why| Fail(409, why))?;
-                let now = now.iter().find(|g| g.id == *game).map(|g| g.way.clone()).ok_or_else(|| Fail(409, "That game is not on this PC any more.".into()))?;
-                (Job::Way { game: game.clone(), way: way.clone() }, Undo::Way { game: game.clone(), way: now })
-            }
+            // The helper goes on with it, and it is noted once it is done.
+            Undo::Update { part } => return self.update(by, part, None),
         };
         self.helper.ask(&job).map_err(|why| Fail(409, why))?;
         lock(&self.journal).undone(id).map_err(|e| Fail(500, format!("The change was undone but could not be noted: {e}.")))?;
-        let noted = self.record(by, change.what, Some("Undone".into()), &change.to, &change.from, forward);
+        let noted = self.record(by, change.what, Some("Undone".into()), &change.to, &change.from, Some(forward));
         self.changed();
         noted
     }

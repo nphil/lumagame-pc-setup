@@ -87,14 +87,21 @@ pub fn log(line: &str) {
 pub enum Undo {
     ShaderStore { on: bool },
     Frames { on: bool },
-    Way { game: String, way: String },
+    /// The helper puts the version before back.
+    Update { part: String },
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct Entry {
     #[serde(flatten)]
     pub change: Change,
+    /// A way back this program does not know any more costs only that: the change stays in the list.
+    #[serde(deserialize_with = "known")]
     pub back: Option<Undo>,
+}
+
+fn known<'de, D: serde::Deserializer<'de>>(from: D) -> Result<Option<Undo>, D::Error> {
+    Ok(serde_json::from_value(serde_json::Value::deserialize(from)?).ok())
 }
 
 #[derive(Serialize, Deserialize)]
@@ -162,6 +169,12 @@ impl Journal {
         append_line(&self.path, &serde_json::json!({ "undone": id }).to_string())?;
         self.mark_undone(id);
         Ok(())
+    }
+
+    /// Every change that would be taken back this way no longer can be.
+    pub fn retire(&mut self, back: &Undo) -> io::Result<()> {
+        let ids: Vec<String> = self.entries.iter().filter(|e| e.back.as_ref() == Some(back)).map(|e| e.change.id.clone()).collect();
+        ids.iter().try_for_each(|id| self.undone(id))
     }
 
     /// Newest first.
