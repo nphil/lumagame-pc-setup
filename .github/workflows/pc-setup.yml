@@ -21,7 +21,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: oven-sh/setup-bun@v2
-      - run: bun install && bun run typecheck && bun test
+      - run: bun install && bun run typecheck && bun run test   # the page of the app has its own, app/web
   app:
     if: github.repository == 'nphil/lumagame-pc-setup'
     runs-on: windows-2025

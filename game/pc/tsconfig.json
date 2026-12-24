@@ -17,5 +17,6 @@
       "punktfunk/own-games",
       "punktfunk/steam-games"
     ]
-  }
+  },
+  "include": ["games", "punktfunk"]
 }
