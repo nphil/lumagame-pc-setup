@@ -347,7 +347,7 @@ function Uses($with) {
     $row
 }
 function Shell { (Get-ItemProperty "$hive\Policies\System" -ErrorAction SilentlyContinue).Shell }
-Must 'the account has the companion instead of a desktop' ((Shell) -eq '"C:\ProgramData\LumaGame\rest.exe"')
+Must 'the account has the companion instead of a desktop' ((Shell) -eq "$env:ProgramData\LumaGame\rest.exe")
 Sign-Anew
 Must 'and no desktop comes with a sign-in' (-not (Desktop))
 $measured = @(Uses 'the light Windows')
