@@ -604,21 +604,10 @@ Must 'the one before runs again' ((Test-Path $installed) -and (Up))
 Must 'and says that the new one was taken away' ((Get-Content "$update\back" -Raw) -match 'took the new version away' -and -not (Test-Path "$update\done"))
 
 Write-Host '== 12: setup.ps1 says when Defender takes it =='
-# The script's own part for this program, with what it says things with.
-$script = "$PSScriptRoot\..\setup.ps1"
-$ast = [Management.Automation.Language.Parser]::ParseFile($script, [ref]$null, [ref]$null)
-foreach ($function in $ast.FindAll({ param($node) $node -is [Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -in 'Say', 'Part' }, $false)) { Invoke-Expression $function.Extent.Text }
-$section = [regex]::Match((Get-Content $script -Raw), '(?s)# --- LumaGame on the PC.*?(?=# --- What is left)').Value
-$From = "$work\from\pc"
-New-Item -ItemType Directory -Force "$work\from\pc-app" | Out-Null
-Copy-Item $Exe "$work\from\pc-app\lumapc.exe"
-ConvertTo-Json @{ version = 'rehearsal'; commit = 'rehearsal'; sha256 = (Get-FileHash $Exe).Hash } | Set-Content "$work\from\pc-app\lumapc.json"
-$Check = $false
-$menu = "$env:ProgramData\Microsoft\Windows\Start Menu\Programs\LumaGame.lnk"
-function SetUpByScript { $script:wrong = @(); $script:taken = $false; & { Invoke-Expression $section } 6>&1 | Out-String }
+. "$PSScriptRoot\setup-part.ps1"
 
 $null = Run $Exe @('remove') 180
-$said = SetUpByScript
+$said = SetUpByScript $Exe
 Write-Host $said
 Must 'it installs it, with its entry in the Start menu' (-not $script:wrong -and (Up) -and (Test-Path $menu))
 
@@ -634,7 +623,7 @@ $taking = Start-Job -ArgumentList $installed, $take.ToString() {
         (Get-Process lumapc -ErrorAction SilentlyContinue | Where-Object Path -like '*\Temp\lumapc.exe')) { Start-Sleep 1 }
     & ([scriptblock]::Create($take)) $installed
 }
-$said = SetUpByScript
+$said = SetUpByScript $Exe
 Write-Host $said
 Remove-Item function:Get-MpThreatDetection, function:Get-MpThreat
 Must 'the job took it' ((Wait-Job $taking -Timeout 60).State -eq 'Completed')

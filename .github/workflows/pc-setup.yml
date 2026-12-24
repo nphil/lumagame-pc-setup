@@ -35,3 +35,72 @@ jobs:
       - name: Install it, try it and take it away again
         shell: powershell   # Windows PowerShell 5.1, the one every PC has
         run: ./game/pc/app/test.ps1 -Exe game/pc/app/target/release/lumapc.exe
+
+  # The program as it ships, built as the forge's pc-app.yml builds it (its pins) and not with MSVC as above: what Defender makes of a
+  # program depends on the file. Six versions, so that each try below judges two files of its own.
+  built:
+    if: github.repository == 'nphil/lumagame-pc-setup'
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      ZIG_VERSION: 0.16.0
+      ZIG_SHA256: 70e49664a74374b48b51e6f3fdfbf437f6395d42509050588bd49abe52ba3d00
+      ZIGBUILD_VERSION: 0.23.4
+      ZIGBUILD_SHA256: 9e3cf73485edbd45905c8aadbc0fdf869c7ddc3848f0c898229f2680db52e44b
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: lts/*
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-gnu
+      - name: zig and cargo-zigbuild
+        run: |
+          set -eu
+          zig=zig-x86_64-linux-$ZIG_VERSION
+          zigbuild=cargo-zigbuild-x86_64-unknown-linux-musl
+          curl -fsSL -o /tmp/zig.tar.xz "https://pkg.machengine.org/zig/$zig.tar.xz" || curl -fsSL -o /tmp/zig.tar.xz "https://ziglang.org/download/$ZIG_VERSION/$zig.tar.xz"
+          echo "$ZIG_SHA256  /tmp/zig.tar.xz" | sha256sum -c -
+          curl -fsSL -o /tmp/zigbuild.tar.xz "https://github.com/rust-cross/cargo-zigbuild/releases/download/v$ZIGBUILD_VERSION/$zigbuild.tar.xz"
+          echo "$ZIGBUILD_SHA256  /tmp/zigbuild.tar.xz" | sha256sum -c -
+          mkdir "$HOME/tools"; tar -xJf /tmp/zig.tar.xz -C "$HOME/tools"; tar -xJf /tmp/zigbuild.tar.xz -C "$HOME/tools"
+          echo "$HOME/tools/$zig" >> "$GITHUB_PATH"
+          echo "$HOME/tools/$zigbuild" >> "$GITHUB_PATH"
+      - name: Build
+        working-directory: game/pc/app
+        run: |
+          set -eu
+          (cd web && npm ci && npm run build)
+          for try in 1 2 3; do
+            mkdir -p "$RUNNER_TEMP/built/$try"
+            for file in first:1 next:2; do
+              LUMAPC_VERSION=0.${{ github.run_number }}.$try${file#*:} cargo zigbuild --release --locked --target x86_64-pc-windows-gnu
+              cp target/x86_64-pc-windows-gnu/release/lumapc.exe "$RUNNER_TEMP/built/$try/${file%:*}.exe"
+            done
+          done
+      - uses: actions/upload-artifact@v4
+        with:
+          name: built
+          path: ${{ runner.temp }}/built
+          retention-days: 3
+
+  # The gate: fails when Windows Defender takes the program away. Its verdict is a learned one and not the same for every file, so three tries.
+  defender:
+    needs: built
+    if: github.repository == 'nphil/lumagame-pc-setup'
+    runs-on: windows-2025
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        try: [1, 2, 3]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: built
+          path: built
+      - name: Set it up, update it and leave it running, watched by Defender
+        shell: powershell
+        run: ./game/pc/app/defender.ps1 -Exe built/${{ matrix.try }}/first.exe -Next built/${{ matrix.try }}/next.exe
