@@ -14,9 +14,10 @@ $installed = "$env:ProgramFiles\LumaGame\pc\lumapc.exe"
 $punktfunk = "$env:ProgramData\punktfunk"
 $csc = "$env:SystemRoot\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
 $curl = "$env:SystemRoot\System32\curl.exe"
-# Git's curl, or MSYS2's, and openssl take a certificate and its key from files, as the TV does; Windows' curl takes them only from its own store.
-$gitCurl = Get-ChildItem "$env:ProgramFiles\Git", "$env:SystemDrive\msys64\usr\bin", "$env:SystemDrive\msys64\mingw64\bin" -Recurse -Filter curl.exe -ErrorAction SilentlyContinue |
-    Select-Object -First 1 -ExpandProperty FullName
+# As the TV does, some requests take a certificate and its key from files. Of curl only a build with OpenSSL does; Windows' own and Git's
+# take them from Windows' store alone.
+$fileCurl = Get-ChildItem "$env:SystemDrive\msys64\usr\bin", "$env:SystemDrive\msys64\mingw64\bin", "$env:SystemDrive\msys64\ucrt64\bin", "$env:SystemDrive\Strawberry\c\bin", "$env:ProgramFiles\Git" -Recurse -Filter curl.exe -ErrorAction SilentlyContinue |
+    Where-Object { (& $_.FullName --version | Select-Object -First 1) -match '(Open|Libre)SSL/' } | Select-Object -First 1 -ExpandProperty FullName
 $openssl = "$env:ProgramFiles\Git\usr\bin\openssl.exe"
 $env:CURL_SSL_BACKEND = 'openssl'
 $secret = 'Rehearsal-4711-only!'
@@ -204,7 +205,7 @@ Write-Host '== 1: the stand-ins =='
 Must 'this runs as administrator' (([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator))
 Must 'this machine has no LumaGame yet' (-not (Service 'LumaGamePC') -and -not (Service 'LumaGamePCHelper') -and -not (Test-Path $data))
 Must 'Steam is not on this PC' (-not (Test-Path "${env:ProgramFiles(x86)}\Steam"))
-foreach ($tool in $csc, $curl, $gitCurl, $openssl) { Must "$tool is there" (Test-Path $tool) }
+foreach ($tool in $csc, $curl, $fileCurl, $openssl) { Must "$tool is there" (Test-Path $tool) }
 New-Item -ItemType Directory -Force $work, $frames, $punktfunk | Out-Null
 
 New-LocalUser -Name Game -Password (ConvertTo-SecureString $secret -AsPlainText -Force) | Out-Null
@@ -431,7 +432,7 @@ Must 'and nobody may ask to be let in' ((Ask '/api/v1/pair' -body @{ name = 'Lat
 Must 'while those who are in stay in' ((Ask '/api/v1/now' $window).Status -eq 200)
 
 Write-Host "== 5: the TV's way in =="
-Write-Host (Run $gitCurl @('--version')).Out
+Write-Host (Run $fileCurl @('--version')).Out
 foreach ($name in 'tv', 'stranger') {
     $said = Run $openssl @('req', '-x509', '-newkey', 'ec', '-pkeyopt', 'ec_paramgen_curve:prime256v1', '-nodes', '-days', '2', '-subj', '/CN=punktfunk-client', '-keyout', "$work\$name.key", '-out', "$work\$name.pem")
     Must "a certificate for '$name' is made: $($said.Err)" ($said.Code -eq 0)
@@ -441,14 +442,14 @@ Must "the TV's certificate is read: $($said.Err)" ($said.Code -eq 0)
 $fingerprint = (Get-FileHash "$work\tv.der" -Algorithm SHA256).Hash.ToLower()
 [IO.File]::WriteAllText("$work\clients.json", "[{`"fingerprint`":`"$fingerprint`",`"name`":`"Rehearsal TV`",`"expires_unix`":null}]")
 $tv = '--cert', "$work\tv.pem", '--key', "$work\tv.key"
-$got = Ask '/api/v1/now' $tv -port 47701 -tool $gitCurl
+$got = Ask '/api/v1/now' $tv -port 47701 -tool $fileCurl
 Must "the paired TV reads /now with its certificate ($($got.Status))" ($got.Status -eq 200 -and $got.Json.pc.name -and $got.Json.processor.name)
-Must 'and nothing else there' ((Ask '/api/v1/parts' $tv -port 47701 -tool $gitCurl).Status -eq 404)
-Must 'not even asking to be let in' ((Ask '/api/v1/pair' $tv -body @{ name = 'TV'; kind = 'tv' } -port 47701 -tool $gitCurl).Status -eq 404)
-Must "the page's port does not look at certificates" ((Ask '/api/v1/now' $tv -tool $gitCurl).Status -eq 401)
-$got = Ask '/api/v1/now' @('--cert', "$work\stranger.pem", '--key', "$work\stranger.key") -port 47701 -tool $gitCurl
+Must 'and nothing else there' ((Ask '/api/v1/parts' $tv -port 47701 -tool $fileCurl).Status -eq 404)
+Must 'not even asking to be let in' ((Ask '/api/v1/pair' $tv -body @{ name = 'TV'; kind = 'tv' } -port 47701 -tool $fileCurl).Status -eq 404)
+Must "the page's port does not look at certificates" ((Ask '/api/v1/now' $tv -tool $fileCurl).Status -eq 401)
+$got = Ask '/api/v1/now' @('--cert', "$work\stranger.pem", '--key', "$work\stranger.key") -port 47701 -tool $fileCurl
 Must "a certificate that is not paired gets 401 ($($got.Status))" ($got.Status -eq 401)
-$got = Ask '/api/v1/now' -port 47701 -tool $gitCurl
+$got = Ask '/api/v1/now' -port 47701 -tool $fileCurl
 Must "and none at all gets no answer ($($got.Status))" ($got.Status -eq 0)
 
 Write-Host '== 6: the switch for frame generation =='
