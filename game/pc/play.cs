@@ -330,6 +330,8 @@ class Game {
     protected virtual string Id { get { return id; } }
     Fit fit;
     readonly Smooth smooth;
+    /// It is to start again, once the game is back on the TV: a program that starts while the picture for the TV is being set up can break that off.
+    bool starts;
     readonly string id;
     string Program() { return start.Substring(0, start.Length - After(start).Length).Trim(' ', '"'); }
 
@@ -504,6 +506,8 @@ class Game {
         if (isIt && !WasThere) IsThere(Native.OwnerOf(window));
         if (WasThere && loaded != true && Native.Awake() - arrived < TimeSpan.FromMinutes(1)) SeeWhatItLoaded();
         if (isIt && fit != null && front == window) fit.Look(Native.Awake() - arrived, tv);
+        if (Fills && starts) smooth.Start();
+        starts &= !Fills;
         if (Fills && smooth != null && front == window) smooth.Look(tv);
         if (Fills && front == window) Native.KeepPointer(tv);
         return isIt;
@@ -655,8 +659,10 @@ class Game {
             Log.Say("the game goes on");
             foreach (var one in known) one.GoOn();
         }
-        if ((still || quiet) && smooth != null) smooth.Start();
-        if (still || quiet) Slept();
+        if (still || quiet) {
+            starts = smooth != null;
+            Slept();
+        }
         still = quiet = false;
     }
 
