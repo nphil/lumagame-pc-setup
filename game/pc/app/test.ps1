@@ -441,13 +441,15 @@ $said = Run $openssl @('x509', '-in', "$work\tv.pem", '-outform', 'DER', '-out',
 Must "the TV's certificate is read: $($said.Err)" ($said.Code -eq 0)
 $fingerprint = (Get-FileHash "$work\tv.der" -Algorithm SHA256).Hash.ToLower()
 [IO.File]::WriteAllText("$work\clients.json", "[{`"fingerprint`":`"$fingerprint`",`"name`":`"Rehearsal TV`",`"expires_unix`":null}]")
-$tv = '--cert', "$work\tv.pem", '--key', "$work\tv.key"
+# This curl takes what follows a colon in the certificate's name for a password.
+function Shows($who) { '--cert', ("$work/$who.pem" -replace '\\', '/' -replace ':', '\:'), '--key', "$work\$who.key" }
+$tv = Shows 'tv'
 $got = Ask '/api/v1/now' $tv -port 47701 -tool $fileCurl
 Must "the paired TV reads /now with its certificate ($($got.Status))" ($got.Status -eq 200 -and $got.Json.pc.name -and $got.Json.processor.name)
 Must 'and nothing else there' ((Ask '/api/v1/parts' $tv -port 47701 -tool $fileCurl).Status -eq 404)
 Must 'not even asking to be let in' ((Ask '/api/v1/pair' $tv -body @{ name = 'TV'; kind = 'tv' } -port 47701 -tool $fileCurl).Status -eq 404)
 Must "the page's port does not look at certificates" ((Ask '/api/v1/now' $tv -tool $fileCurl).Status -eq 401)
-$got = Ask '/api/v1/now' @('--cert', "$work\stranger.pem", '--key', "$work\stranger.key") -port 47701 -tool $fileCurl
+$got = Ask '/api/v1/now' (Shows 'stranger') -port 47701 -tool $fileCurl
 Must "a certificate that is not paired gets 401 ($($got.Status))" ($got.Status -eq 401)
 $got = Ask '/api/v1/now' -port 47701 -tool $fileCurl
 Must "and none at all gets no answer ($($got.Status))" ($got.Status -eq 0)
