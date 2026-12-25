@@ -2,13 +2,15 @@
 
 use std::collections::BTreeSet;
 use std::net::{IpAddr, Ipv4Addr};
+use std::sync::{Arc, Mutex};
 
 use hyper::Request;
 use serde_json::{Value, json};
 
-use crate::api::{Body, Reply, handle};
+use crate::api::{Body, Reply, handle, handle_tv, tv_caller};
 use crate::auth::Scope;
 use crate::fake::Bed;
+use crate::helper::{Helper, Job};
 use crate::store::now_ms;
 
 const PHONE: IpAddr = IpAddr::V4(Ipv4Addr::new(192, 168, 1, 30));
@@ -265,4 +267,78 @@ fn events_start_with_everything_and_end_with_the_device() {
     assert_eq!(send(&bed, "DELETE", &format!("/api/v1/devices/{me}"), &[("authorization", &auth)], "").status, 200);
     assert_eq!(bed.app.listeners(), 0);
     assert_eq!(send(&bed, "GET", "/api/v1/now", &[("authorization", &auth)], "").status, 401);
+}
+
+/// A paired TV's PC with frame generation one version behind and the one before still kept; it notes what it is
+/// asked to put in.
+#[derive(Clone, Default)]
+struct ToolsHelper(Arc<Mutex<Vec<String>>>);
+
+impl Helper for ToolsHelper {
+    fn ask(&self, job: &Job) -> Result<Value, String> {
+        let mut asked = self.0.lock().unwrap();
+        match job {
+            Job::Paired {} => Ok(json!(["the-tv"])),
+            Job::Shelf {} => Ok(json!({})),
+            Job::Frames { on: None } => Ok(json!({ "on": true, "installed": "1.8.0" })),
+            Job::ShaderStore { on: None } => Ok(json!({ "on": false })),
+            Job::Updates {} => {
+                let running = asked.last().map(|_| json!({ "part": "frames", "progress": { "step": "Downloading", "percent": 41 }, "undo": false }));
+                Ok(json!({ "running": running, "failed": {}, "finished": [], "kept": { "frames": "1.7.0" } }))
+            }
+            Job::Update { part, version, by } => {
+                asked.push(format!("update {part} {version} for {by}"));
+                Ok(Value::Null)
+            }
+            Job::UndoUpdate { part, by } => {
+                asked.push(format!("undo {part} for {by}"));
+                Ok(Value::Null)
+            }
+            _ => Err("The helper does not answer.".into()),
+        }
+    }
+}
+
+fn on_the_tvs_port(bed: &Bed, method: &str, path: &str, auth: Option<&str>, body_text: &str) -> Reply {
+    let mut request = Request::builder().method(method).uri(path).header("host", HOST);
+    if let Some(auth) = auth {
+        request = request.header("authorization", auth);
+    }
+    let request = request.body(body_text.as_bytes().to_vec()).unwrap();
+    handle_tv(&bed.app, &request, tv_caller(&bed.app, &request, "the-tv"))
+}
+
+#[test]
+fn the_tv_is_told_the_tools_and_puts_in_or_takes_back_what_they_offer() {
+    let helper = ToolsHelper::default();
+    let bed = Bed::with_helper(Box::new(helper.clone()));
+    assert!(bed.app.check_newest(true));
+    // As the watcher does: the versions kept come with how updates stand.
+    assert!(!bed.app.follow_updates().unwrap());
+    let shelf = body(&on_the_tvs_port(&bed, "GET", "/api/v1/shelf", None, ""));
+    let tools = shelf["tools"].as_array().unwrap();
+    let tool = |id: &str| tools.iter().find(|t| t["id"] == id).unwrap_or_else(|| panic!("{id}: {shelf}"));
+    assert_eq!(tools[0]["id"], "tool:frames", "what has something newer comes first");
+    assert_eq!(tools[0]["version"], "1.8.0");
+    assert_eq!(tools[0]["newer"]["version"], "1.8.1");
+    assert_eq!(tools[0]["before"], "1.7.0");
+    assert_eq!(tools[0]["can"], json!(["update", "undo"]));
+    assert_eq!(tool("tool:driver")["can"], json!([]), "nothing newer: nothing to put in");
+    assert_eq!(tool("tool:shader-store")["version"], "Off");
+
+    let read_only = token(&bed, &[Scope::Read]);
+    let update = "/api/v1/shelf/tool%3Aframes/update";
+    assert_eq!(on_the_tvs_port(&bed, "POST", update, Some(&read_only), r#"{"seen":"1.8.1"}"#).status, 403);
+    assert_eq!(send(&bed, "POST", update, &[("authorization", &read_only)], r#"{"seen":"1.8.1"}"#).status, 403);
+    assert_eq!(on_the_tvs_port(&bed, "POST", update, None, "").status, 409, "no version was named");
+    assert_eq!(on_the_tvs_port(&bed, "POST", "/api/v1/shelf/tool%3Alongshot/undo", None, "").status, 404, "Zelda is a game");
+    assert!(helper.0.lock().unwrap().is_empty());
+
+    let reply = on_the_tvs_port(&bed, "POST", update, None, r#"{"seen":"1.8.1"}"#);
+    assert_eq!(reply.status, 202);
+    let under_way = body(&reply)["tools"][0].clone();
+    assert_eq!(under_way["job"]["percent"], 41);
+    assert_eq!(under_way["can"], json!([]), "nothing else while it runs");
+    assert_eq!(on_the_tvs_port(&bed, "POST", "/api/v1/shelf/tool%3Aframes/undo", None, "").status, 202);
+    assert_eq!(*helper.0.lock().unwrap(), ["update frames 1.8.1 for TV", "undo frames for TV"]);
 }

@@ -132,7 +132,8 @@ pub fn tv_caller(app: &App, request: &Request<Vec<u8>>, certificate: &str) -> Op
     app.paired(certificate).then(|| Caller { id: String::new(), may: vec![Scope::Read], by: "TV".into() })
 }
 
-/// The TV's port answers what `/now` shows and the shelf: looking, and the jobs on a game. Nothing else.
+/// The TV's port answers what `/now` shows and the shelf: looking, and the jobs on a game or a tool. Nothing
+/// else.
 pub fn handle_tv(app: &App, request: &Request<Vec<u8>>, caller: Option<Caller>) -> Reply {
     let answer = || {
         if !auth::host_is_ours(header(request, "host").unwrap_or(""), &app.names()) {
@@ -153,14 +154,21 @@ pub fn handle_tv(app: &App, request: &Request<Vec<u8>>, caller: Option<Caller>) 
                 paired()?;
                 Ok(Reply::json(200, to_json(&app.shelf()?)))
             }
-            ["api", "v1", "shelf", id, action] if *request.method() == Method::POST => tend(app, request, &paired()?.by, id, action),
+            ["api", "v1", "shelf", id, action] if *request.method() == Method::POST => {
+                let caller = paired()?;
+                // A paired TV has no token and is there for these jobs; a token is held to what it may do.
+                if !caller.id.is_empty() {
+                    caller.need(Scope::Change)?;
+                }
+                tend(app, request, &caller.by, id, action)
+            }
             _ => Err(Fail(404, "There is nothing here.".into())),
         }
     };
     secured(answer().unwrap_or_else(Reply::from))
 }
 
-/// What a job on a game is asked with.
+/// What a job on a game or a tool is asked with.
 #[derive(Deserialize, Default)]
 #[serde(deny_unknown_fields)]
 struct Asked {

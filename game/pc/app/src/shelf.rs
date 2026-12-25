@@ -15,6 +15,38 @@ pub struct Shelf {
     pub busy: Option<String>,
 }
 
+/// The shelf as it is told: what is on the drives, and the tools. The helper knows only the drives' part; the
+/// tools are what the program knows of its own parts.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+pub struct Told {
+    #[serde(flatten)]
+    pub shelf: Shelf,
+    pub tools: Vec<Tool>,
+}
+
+/// A tool of the PC: what the games are played with, apart from the games.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+pub struct Tool {
+    pub id: String,
+    pub name: String,
+    pub what: String,
+    /// "Off" for a tool that is switched off.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub version: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub newer: Option<Newer>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub before: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub minutes: Option<u32>,
+    /// Update and Undo alone. A newer version without Update is put in at the PC.
+    pub can: Vec<Action>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub job: Option<Job>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub failed: Option<String>,
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Drive {

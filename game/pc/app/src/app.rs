@@ -19,7 +19,7 @@ use crate::helper::update::{Finished, Status as Updates};
 use crate::helper::{ArtKind, Helper, Job, LibGame, StreamState, image_type};
 use crate::parts::{self, Facts, Frames, Remembered};
 use crate::sample::{Signal, Watch};
-use crate::shelf::{Action, Job as Doing, Newer, Shelf};
+use crate::shelf::{Action, Job as Doing, Newer, Shelf, Told, Tool};
 use crate::store::{self, Journal, Undo, log, now_ms};
 use crate::types::*;
 use crate::versions::{self, Fetch};
@@ -530,27 +530,32 @@ impl App {
     }
 
     /// What the PC keeps on its drives: Steam's games as the helper says them, the owner's own with what their
-    /// part knows.
-    pub fn shelf(&self) -> Result<Shelf, Fail> {
+    /// part knows, and the other parts as tools.
+    pub fn shelf(&self) -> Result<Told, Fail> {
         let shelf = self.ask(Job::Shelf {}).map_err(|why| Fail(409, why))?;
-        Ok(self.with_own(shelf))
+        Ok(self.told(shelf))
     }
 
-    /// Does one thing about one game; `seen` is the version the caller was shown for an update, `drive` where a
-    /// new game goes.
-    pub fn tend(&self, by: &str, id: &str, action: Action, seen: Option<&str>, drive: Option<String>) -> Result<Shelf, Fail> {
-        let zelda = self.facts(Duration::from_secs(5)).longshot.is_some_and(|(game, _)| game == id);
-        if zelda {
+    /// Does one thing about one game or tool; `seen` is the version the caller was shown for an update, `drive`
+    /// where a new game goes.
+    pub fn tend(&self, by: &str, id: &str, action: Action, seen: Option<&str>, drive: Option<String>) -> Result<Told, Fail> {
+        let tool = id.strip_prefix("tool:");
+        // Longshot is the game Zelda on the shelf, never a tool.
+        if tool == Some("longshot") {
+            return fail(404, "There is no such tool.");
+        }
+        let zelda = tool.is_none() && self.facts(Duration::from_secs(5)).longshot.is_some_and(|(game, _)| game == id);
+        if let Some(part) = tool.or(zelda.then_some("longshot")) {
             match action {
-                Action::Update => self.update(by, "longshot", Some(seen.ok_or_else(|| Fail(409, "Look again: no version was named.".into()))?))?,
-                Action::Undo => self.update(by, "longshot", None)?,
-                _ => return fail(409, "That cannot be done with this game."),
+                Action::Update => self.update(by, part, Some(seen.ok_or_else(|| Fail(409, "Look again: no version was named.".into()))?))?,
+                Action::Undo => self.update(by, part, None)?,
+                _ => return fail(409, if zelda { "That cannot be done with this game." } else { "That cannot be done with a tool." }),
             }
             return self.shelf();
         }
         let job = Job::Tend { game: id.into(), action, drive, by: by.into() };
         let shelf = self.ask(job).map_err(|why| Fail(409, why))?;
-        Ok(self.with_own(shelf))
+        Ok(self.told(shelf))
     }
 
     fn with_own(&self, mut shelf: Shelf) -> Shelf {
@@ -577,6 +582,53 @@ impl App {
             kept.can = [("update", Action::Update), ("undo", Action::Undo)].into_iter().filter(|(word, _)| offers(word)).map(|(_, action)| action).collect();
         }
         shelf
+    }
+
+    /// The shelf as it is told, with the other parts as tools.
+    fn told(&self, shelf: Shelf) -> Told {
+        let shelf = self.with_own(shelf);
+        let parts = self.parts();
+        let updates = lock(&self.updates);
+        let mut tools = Vec::new();
+        // Longshot is the game Zelda on the drives.
+        for part in parts.iter().filter(|p| p.id != "longshot") {
+            // A part that can be updated says so also when nothing is newer; an update is offered only while
+            // something is.
+            let newer = (part.state == "update").then(|| Newer { version: part.newest.clone(), bytes: None });
+            let job = updates.running.as_ref().filter(|r| r.part == part.id).map(|r| Doing {
+                action: if r.undo { Action::Undo } else { Action::Update },
+                step: r.progress.step.clone(),
+                percent: r.progress.percent,
+                done: None,
+                all: None,
+                left: None,
+            });
+            let can = part
+                .can
+                .iter()
+                .filter_map(|word| match word.as_str() {
+                    "update" => newer.is_some().then_some(Action::Update),
+                    "undo" => Some(Action::Undo),
+                    _ => None,
+                })
+                .filter(|_| job.is_none())
+                .collect();
+            tools.push(Tool {
+                id: format!("tool:{}", part.id),
+                name: part.name.clone(),
+                what: part.what.clone(),
+                version: if part.state == "off" { Some("Off".into()) } else { part.installed.clone() },
+                newer,
+                before: updates.kept.get(&part.id).cloned(),
+                minutes: part.minutes,
+                can,
+                job,
+                failed: part.failed.clone(),
+            });
+        }
+        // What is under way first, then what has something newer; the rest as the PC lists it.
+        tools.sort_by_key(|tool| (tool.job.is_none(), tool.newer.is_none()));
+        Told { shelf, tools }
     }
 
     /// Starts an update to the version the caller was shown, or with none takes the last one back. The helper
