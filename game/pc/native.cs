@@ -199,6 +199,25 @@ static class Native {
         return (long)at.Width * at.Height;
     }
 
+    /// Where a program draws in its window, on the screen.
+    public static Rectangle Inside(IntPtr window) {
+        int[] size = new int[4], at = new int[2];
+        GetClientRect(window, size);
+        ClientToScreen(window, at);
+        return new Rectangle(at[0], at[1], size[2], size[3]);
+    }
+
+    /// Whether a window shows a title bar and is no box with a question. Some that fill the screen keep the bar among their properties and draw over it.
+    public static bool HasBar(IntPtr window) {
+        return (GetWindowLongW(window, -16) & 0xC00000) == 0xC00000 && Inside(window).Y - At(window).Y > 8 && KindOf(window) != "#32770";
+    }
+
+    /// Takes a window's bar and frame off and puts it there. Waits for the program the window is of.
+    public static void WithoutFrame(IntPtr window, Rectangle at) {
+        SetWindowLongW(window, -16, GetWindowLongW(window, -16) & ~0xC40000);
+        SetWindowPos(window, IntPtr.Zero, at.X, at.Y, at.Width, at.Height, 0x24);
+    }
+
     /// Starts a program as if Windows' desktop did, and says its number, 0 if it did not start. What this program starts itself passes for a part of
     /// it: the streaming program would show the TV the PC as soon as any of that has a window, and end all of it with this one.
     public static int Start(string program, string arguments) {
@@ -318,6 +337,9 @@ static class Native {
     [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr window, [Out] int[] at);
     [DllImport("user32.dll")] public static extern bool IsIconic(IntPtr window);
     [DllImport("user32.dll")] static extern int GetWindowLongW(IntPtr window, int what);
+    [DllImport("user32.dll")] static extern int SetWindowLongW(IntPtr window, int what, int value);
+    [DllImport("user32.dll")] static extern bool GetClientRect(IntPtr window, [Out] int[] size);
+    [DllImport("user32.dll")] static extern bool ClientToScreen(IntPtr window, [In, Out] int[] at);
     [DllImport("user32.dll")] static extern IntPtr SendMessageTimeoutW(IntPtr window, int message, IntPtr w, IntPtr l, int how, int milliseconds, out IntPtr said);
     [DllImport("user32.dll")] static extern bool GetClipCursor([Out] int[] at);
     [DllImport("user32.dll")] static extern bool ClipCursor(int[] at);

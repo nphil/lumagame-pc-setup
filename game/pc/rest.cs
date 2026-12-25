@@ -43,8 +43,13 @@ static class Program {
             // The window first: until another game is closed the player may think better of this one.
             var play = new Play(!isNew);
             play.Show();
-            var game = Game.LeftOpen(command, words) ?? (isNew ? Game.Start(command, words) : null);
-            if (game == null) return;
+            var game = Game.LeftOpen(command, words);
+            if (game == null) {
+                if (!isNew) return;
+                play.Darken();
+                game = Game.Start(command, words);
+                if (game == null) return;
+            }
             play.Beside(game);
             Application.Run(play);
             return;
@@ -306,6 +311,8 @@ class Black : Form {
         if (!Visible) Show();
         ToFront();
     }
+    /// Lies behind everything on a screen.
+    public void Under(Rectangle at) { Native.SetWindowPos(Handle, new IntPtr(1), at.X, at.Y, at.Width, at.Height, 0x250); }
     void ToFront() {
         if (before != IntPtr.Zero) Native.SetWindowPos(before, new IntPtr(-1), 0, 0, 0, 0, 0x4013);   // asked, not waited for
         Native.SetWindowPos(Handle, before == IntPtr.Zero ? new IntPtr(-1) : before, 0, 0, 0, 0, 0x13);

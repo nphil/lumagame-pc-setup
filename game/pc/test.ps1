@@ -140,15 +140,22 @@ $png = $png.ToArray()
 [IO.File]::WriteAllBytes("$env:TEMP\game.ico", [byte[]](0, 0, 1, 0, 1, 0, 0, 0, 0, 0, 1, 0, 32, 0) + [BitConverter]::GetBytes($png.Length) + [byte[]](22, 0, 0, 0) + $png)
 (New-Object Drawing.Bitmap 300, 450).Save("$oot\cover mine.png", [Drawing.Imaging.ImageFormat]::Png)
 Set-Content "$env:TEMP\game.cs" @'
-using System; using System.Diagnostics; using System.IO; using System.Text.RegularExpressions; using System.Windows.Forms;
+using System; using System.Diagnostics; using System.Drawing; using System.IO; using System.Runtime.InteropServices; using System.Text.RegularExpressions; using System.Windows.Forms;
 static class Game {
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] static extern IntPtr LoadLibrary(string name);
     static void Main(string[] args) {
         string me = Process.GetCurrentProcess().MainModule.FileName, at = Path.GetDirectoryName(me);
         if (Path.GetFileName(me).ToLower() != "longshot.exe") {
             // Uses the processor as one that draws does: one that does not is taken for dead 15 s after it went on.
             var draws = new Timer { Interval = 15, Enabled = true };
             draws.Tick += delegate { for (var one = Stopwatch.StartNew(); one.ElapsedMilliseconds < 1; ) { } };
-            Application.Run(new Form { Text = "Ocarina of Time", WindowState = FormWindowState.Maximized });
+            var window = new Form { Text = "Ocarina of Time", WindowState = FormWindowState.Maximized };
+            if (File.Exists(@"C:\Users\Public\window.txt")) {   // one for a controller that opens in a window
+                LoadLibrary("dinput8.dll");
+                window.WindowState = FormWindowState.Normal;
+                window.ClientSize = new Size(640, 360);
+            }
+            Application.Run(window);
             return;
         }
         string copy = Regex.Match(File.ReadAllText(Path.Combine(args[1], "profile.json")), "\"game\": *\"([^\"]+)\"").Groups[1].Value.Replace(@"\\", @"\").Replace(@"\\?\", ""), read;
@@ -158,7 +165,7 @@ static class Game {
     }
 }
 '@
-& "$env:SystemRoot\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo /target:winexe "/win32icon:$env:TEMP\game.ico" /r:System.Windows.Forms.dll "/out:$version\Longshot.exe" "$env:TEMP\game.cs"
+& "$env:SystemRoot\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo /target:winexe "/win32icon:$env:TEMP\game.ico" /r:System.Windows.Forms.dll /r:System.Drawing.dll "/out:$version\Longshot.exe" "$env:TEMP\game.cs"
 Copy-Item "$version\Longshot.exe" "$version\builds\default\longshot-game.exe"
 $rehearsal = 'D:\SteamLibrary\steamapps\common\Rehearsal'
 Copy-Item "$version\Longshot.exe" "$rehearsal\rehearsal.exe"
@@ -683,6 +690,18 @@ Ask end
 Must 'one that is not there yet ends too, and Steam with it' (Until 20 { (Open play).Count -eq 0 -and (Open steam).Count -eq 0 })
 Start-Sleep 5
 Must 'and does not come later' ((Open rehearsal).Count -eq 0)
+Set-Content C:\Users\Public\window.txt ''
+Ask launch
+Must 'a game that opens in a window is given all of the TV that its shape has room for' (Until 60 {
+    if ("$(Get-Content C:\Users\Game\AppData\Local\LumaGame\play.txt -Raw)" -notmatch 'TV {X=(-?\d+),Y=(-?\d+),Width=(\d+),Height=(\d+)}') { return $false }
+    $x, $y, $wide, $high = 1..4 | ForEach-Object { [int]$Matches[$_] }
+    $by = [Math]::Min($wide / 640, $high / 360)
+    $its = [int](640 * $by), [int](360 * $by)
+    Noted "the game is on the TV, in front, {X=$($x + [Math]::Floor(($wide - $its[0]) / 2)),Y=$($y + [Math]::Floor(($high - $its[1]) / 2)),Width=$($its[0]),Height=$($its[1])}"
+})
+Ask end
+Must 'and ends as any other' (Until 40 { (Open rehearsal).Count -eq 0 -and (Open play).Count -eq 0 -and (State) -in '', 'exited' })
+Remove-Item C:\Users\Public\window.txt
 
 Write-Host '== the same game as smooth as the TV'
 $scaling = 'D:\SteamLibrary\steamapps\common\Lossless Scaling'
