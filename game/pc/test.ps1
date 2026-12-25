@@ -679,18 +679,9 @@ foreach ($way in '-120', '') {
     Ask end
     Must 'and ends' (Until 40 { (Open longshot-game).Count -eq 0 -and (Open play).Count -eq 0 -and (State $its) -in '', 'exited' })
 }
-Remove-Item C:\Users\Public\ask.txt, C:\Users\Public\steam.txt
-Remove-Item "$frames\*" -Recurse
-Stop-Process -Name steam -Force
-To-Start 'steam:400'
-Ask launch
-Must 'Steam is asked for it once more' (Until 30 { Test-Path C:\Users\Public\steam.txt })
-Must 'and what the owner took back is gone before that' (-not (Get-ChildItem $rehearsal -Filter *.dll))
-Ask end
-Must 'one that is not there yet ends too, and Steam with it' (Until 20 { (Open play).Count -eq 0 -and (Open steam).Count -eq 0 })
-Start-Sleep 5
-Must 'and does not come later' ((Open rehearsal).Count -eq 0)
+Remove-Item C:\Users\Public\ask.txt
 Set-Content C:\Users\Public\window.txt ''
+To-Start 'steam:400'
 Ask launch
 Must 'a game that opens in a window is given all of the TV that its shape has room for' (Until 60 {
     if ("$(Get-Content C:\Users\Game\AppData\Local\LumaGame\play.txt -Raw)" -notmatch 'TV {X=(-?\d+),Y=(-?\d+),Width=(\d+),Height=(\d+)}') { return $false }
@@ -701,7 +692,17 @@ Must 'a game that opens in a window is given all of the TV that its shape has ro
 })
 Ask end
 Must 'and ends as any other' (Until 40 { (Open rehearsal).Count -eq 0 -and (Open play).Count -eq 0 -and (State) -in '', 'exited' })
-Remove-Item C:\Users\Public\window.txt
+Remove-Item C:\Users\Public\window.txt, C:\Users\Public\steam.txt
+Remove-Item "$frames\*" -Recurse
+Stop-Process -Name steam -Force
+To-Start 'steam:400'
+Ask launch
+Must 'Steam is asked for it once more' (Until 30 { Test-Path C:\Users\Public\steam.txt })
+Must 'and what the owner took back is gone before that' (-not (Get-ChildItem $rehearsal -Filter *.dll))
+Ask end
+Must 'one that is not there yet ends too, and Steam with it' (Until 20 { (Open play).Count -eq 0 -and (Open steam).Count -eq 0 })
+Start-Sleep 5
+Must 'and does not come later' ((Open rehearsal).Count -eq 0)
 
 Write-Host '== the same game as smooth as the TV'
 $scaling = 'D:\SteamLibrary\steamapps\common\Lossless Scaling'
