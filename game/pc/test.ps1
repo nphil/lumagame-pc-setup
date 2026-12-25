@@ -186,7 +186,7 @@ Must "Punktfunk is at $at" ($at -eq "https://127.0.0.1:$(if ($BesideSunshine) { 
 
 Write-Host '== the version of Longshot in use'
 $rules = [Reflection.Assembly]::LoadFile('C:\ProgramData\LumaGame\play.exe').GetType('Game')
-function Of-Game($name, $value) { $rules.GetMethod($name, [Reflection.BindingFlags]'NonPublic,Static').Invoke($null, [object[]]@($value)) }
+function Of-Game($name, $value) { $rules.GetMethod($name, [Reflection.BindingFlags]'NonPublic,Static').Invoke($null, [object[]]@([string]$value)) }
 $all = "$env:TEMP\made up\versions"
 $days = @{ v1 = -9; v3 = -8; v2 = -7; '.v4' = -6 }   # v2 was built last; .v4 is what Undo set aside
 foreach ($one in $days.Keys) {
