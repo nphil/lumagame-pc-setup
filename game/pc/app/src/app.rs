@@ -558,11 +558,13 @@ impl App {
         let Some(part) = parts.iter().find(|p| p.id == "longshot") else { return shelf };
         let Some(kept) = shelf.games.iter_mut().find(|k| part.game.as_deref() == Some(k.id.as_str())) else { return shelf };
         let updates = lock(&self.updates);
-        let offers = |what: &str| part.can.iter().any(|c| c == what);
+        // What the program is able to update has `update` in `can` also while there is nothing newer.
+        let newer = part.state == "update";
+        let offers = |what: &str| part.can.iter().any(|c| c == what) && (what != "update" || newer);
         kept.version = part.installed.clone();
         kept.before = updates.kept.get("longshot").cloned();
         kept.failed = part.failed.clone();
-        kept.newer = offers("update").then(|| Newer { version: part.newest.clone(), bytes: None });
+        kept.newer = newer.then(|| Newer { version: part.newest.clone(), bytes: None });
         kept.job = updates.running.as_ref().filter(|r| r.part == "longshot").map(|r| Doing {
             action: if r.undo { Action::Undo } else { Action::Update },
             step: r.progress.step.clone(),
@@ -820,6 +822,20 @@ mod tests {
         assert!(paired(70));
         punktfunk(None);
         assert!(!paired(130), "the helper stopped answering");
+    }
+
+    #[test]
+    fn zelda_is_offered_an_update_only_while_a_newer_one_is_known() {
+        let bed = crate::fake::Bed::new();
+        let id = bed.app.parts().into_iter().find(|p| p.id == "longshot").and_then(|p| p.game).unwrap();
+        let shown = |newest: &str| {
+            lock(&bed.app.known).get_mut("longshot").unwrap().newest = Some(newest.into());
+            let game = crate::shelf::Kept { id: id.clone(), ..Default::default() };
+            let zelda = bed.app.with_own(Shelf { games: vec![game], ..Default::default() }).games.remove(0);
+            (zelda.version.unwrap(), zelda.newer.and_then(|n| n.version), zelda.can)
+        };
+        assert_eq!(shown("4.3.1"), ("4.3.0".into(), Some("4.3.1".into()), vec![Action::Update]));
+        assert_eq!(shown("4.3.0"), ("4.3.0".into(), None, Vec::new()));
     }
 
     #[test]

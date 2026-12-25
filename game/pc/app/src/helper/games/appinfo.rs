@@ -1,18 +1,26 @@
-//! A game's name and folder out of `appcache\appinfo.vdf`, Steam's binary note of every game of the account.
-//! A manifest for a game that is not there yet needs both, and the TV sends only the number. Only that game's
-//! entry and the table of words are read; the rest is skipped over.
+//! A game's name and folder out of Steam's binary notes of every game of the account: `appcache\appinfo\appinfo_00.vdf`
+//! to `_ff.vdf` since the client of December 2026, one `appcache\appinfo.vdf` before. A manifest for a game that is not
+//! there yet needs both, and the TV sends only the number. Only that game's entry and the table of words are read; the
+//! rest is skipped over.
 
-use std::fs::File;
+use std::fs::{self, File};
 use std::io::{self, BufReader, Read, Seek, SeekFrom};
 use std::path::Path;
 
-/// Versions 28 (words in place) and 29 (words in a table at the end).
+/// Versions 28 (words in place) and 29 (words in a table at the end) of the one file, and 42, of which there are many.
 const WORDS_IN_PLACE: u32 = 0x0756_4428;
 const WORDS_IN_TABLE: u32 = 0x0756_4429;
+const ONE_OF_MANY: u32 = 0x0756_442a;
 /// What stands in an entry before its values: state, time, token, two hashes and a change number.
 const HEAD: usize = 60;
+/// One of many has all that but the last hash in its index, a row a game.
+const HASH: usize = 20;
+const ROW: u32 = 80;
+const FILES: usize = 256;
 const ENTRY: u32 = 8 << 20;
 const TABLE: u64 = 32 << 20;
+
+type Found = (Option<String>, Option<String>);
 
 fn number(from: &mut impl Read) -> io::Result<u32> {
     let mut bytes = [0; 4];
@@ -34,7 +42,7 @@ fn take<'a>(at: &mut &'a [u8], count: usize) -> Option<&'a [u8]> {
 }
 
 /// The values of one block, with `name` and `installdir` picked out of where they belong.
-fn block<'a>(at: &mut &'a [u8], words: Option<&[&'a [u8]]>, path: &mut Vec<&'a [u8]>, found: &mut (Option<String>, Option<String>)) -> Option<()> {
+fn block<'a>(at: &mut &'a [u8], words: Option<&[&'a [u8]]>, path: &mut Vec<&'a [u8]>, found: &mut Found) -> Option<()> {
     loop {
         let kind = take(at, 1)?[0];
         if kind == 8 {
@@ -65,9 +73,47 @@ fn block<'a>(at: &mut &'a [u8], words: Option<&[&'a [u8]]>, path: &mut Vec<&'a [
     }
 }
 
+fn split(mut words: &[u8]) -> Vec<&[u8]> {
+    std::iter::from_fn(|| until_nul(&mut words)).collect()
+}
+
 /// The name and the folder of `app`; None where Steam has noted nothing of it, or in a form not known.
-pub fn lookup(steam: &Path, app: u32) -> Option<(Option<String>, Option<String>)> {
-    let mut file = BufReader::new(File::open(steam.join("appcache").join("appinfo.vdf")).ok()?);
+pub fn lookup(steam: &Path, app: u32) -> Option<Found> {
+    let cache = steam.join("appcache");
+    // Which of the files a game is in is not known; each says so in its first kilobytes.
+    let mut many = fs::read_dir(cache.join("appinfo")).into_iter().flatten().filter_map(Result::ok).take(FILES);
+    many.find_map(|file| in_one_of_many(&file.path(), app)).or_else(|| in_the_one(&cache.join("appinfo.vdf"), app))
+}
+
+fn in_one_of_many(path: &Path, app: u32) -> Option<Found> {
+    let mut file = BufReader::new(File::open(path).ok()?);
+    let mut head = [0; 11];
+    for each in &mut head {
+        *each = number(&mut file).ok()?;
+    }
+    let [version, _, _, _, games, index, _, words, ..] = head;
+    if version != ONE_OF_MANY || games.checked_mul(ROW) != Some(index) || index > ENTRY || u64::from(words) > TABLE {
+        return None;
+    }
+    let mut rows = vec![0; index as usize];
+    file.read_exact(&mut rows).ok()?;
+    let row = rows.as_chunks::<{ ROW as usize }>().0.iter().find(|row| row[..4] == app.to_le_bytes())?;
+    let (start, size) = (u32::from_le_bytes(row[4..8].try_into().ok()?), u32::from_le_bytes(row[8..12].try_into().ok()?));
+    if size > ENTRY {
+        return None;
+    }
+    let mut table = vec![0; words as usize];
+    file.read_exact(&mut table).ok()?;
+    file.seek_relative(start.into()).ok()?;
+    let mut entry = vec![0; size as usize];
+    file.read_exact(&mut entry).ok()?;
+    let mut found = (None, None);
+    block(&mut entry.get(HASH..)?, Some(&split(&table)), &mut Vec::new(), &mut found)?;
+    Some(found)
+}
+
+fn in_the_one(path: &Path, app: u32) -> Option<Found> {
+    let mut file = BufReader::new(File::open(path).ok()?);
     let version = number(&mut file).ok()?;
     number(&mut file).ok()?;
     let table = match version {
@@ -100,10 +146,7 @@ pub fn lookup(steam: &Path, app: u32) -> Option<(Option<String>, Option<String>)
         file.seek(SeekFrom::Start(table)).ok()?;
         file.take(TABLE).read_to_end(&mut words).ok()?;
     }
-    let words = table.map(|_| {
-        let mut at = words.get(4..).unwrap_or_default();
-        std::iter::from_fn(|| until_nul(&mut at)).collect::<Vec<_>>()
-    });
+    let words = table.map(|_| split(words.get(4..).unwrap_or_default()));
     let mut found = (None, None);
     block(&mut entry.get(HEAD..)?, words.as_deref(), &mut Vec::new(), &mut found)?;
     Some(found)
@@ -141,6 +184,42 @@ pub(crate) mod tests {
         file.extend((WORDS.len() as u32).to_le_bytes());
         file.extend(WORDS.iter().flat_map(|w| w.bytes().chain([0])));
         file
+    }
+
+    /// One of Steam's files of version 42 with these games.
+    fn one_of_many(games: &[(u32, &str, &str)]) -> Vec<u8> {
+        const WORDS: &[u8] = b"appinfo\0common\0name\0config\0installdir\0";
+        let (mut index, mut data) = (Vec::new(), Vec::new());
+        for &(app, name, folder) in games {
+            let word = |kind: u8, index: u32| [&[kind][..], &index.to_le_bytes()].concat();
+            let values = |section: u32, key: u32, value: &str| [&word(0, section)[..], &word(1, key), value.as_bytes(), &[0, 8]].concat();
+            let entry = [&[7; HASH][..], &word(0, 0), &values(1, 2, name), &values(3, 4, folder), &[8, 8]].concat();
+            index.extend([app, data.len() as u32, entry.len() as u32].map(u32::to_le_bytes).concat());
+            index.extend([0; ROW as usize - 12]);
+            data.extend(entry);
+        }
+        let head = [ONE_OF_MANY, 1, 137, 256, games.len() as u32, index.len() as u32, 5, WORDS.len() as u32, data.len() as u32, 9, 9];
+        [&head.map(u32::to_le_bytes).concat()[..], &index, WORDS, &data].concat()
+    }
+
+    #[test]
+    fn a_game_is_found_in_the_one_of_steams_files_that_has_it() {
+        let steam = tempfile::tempdir().unwrap();
+        let many = steam.path().join("appcache").join("appinfo");
+        fs::create_dir_all(&many).unwrap();
+        let whole = one_of_many(&[(70, "Half-Life", "Half-Life"), (239_030, "Papers, Please", "PapersPlease")]);
+        fs::write(many.join("appinfo_01.vdf"), one_of_many(&[(400, "Portal", "Portal")])).unwrap();
+        fs::write(many.join("appinfo_89.vdf"), &whole).unwrap();
+        fs::write(many.join("appinfo_8a.vdf"), b"").unwrap();
+        assert_eq!(lookup(steam.path(), 239_030), Some((Some("Papers, Please".into()), Some("PapersPlease".into()))));
+        assert_eq!(lookup(steam.path(), 7), None);
+        // An older client's file is there beside them, or alone.
+        fs::write(steam.path().join("appcache").join("appinfo.vdf"), made_up(&[(620, "Portal 2", "Portal 2")])).unwrap();
+        assert_eq!(lookup(steam.path(), 620).unwrap().0.as_deref(), Some("Portal 2"));
+        for cut in [3, 60, 200, whole.len() - 9] {
+            fs::write(many.join("appinfo_89.vdf"), &whole[..cut]).unwrap();
+            assert_eq!(lookup(steam.path(), 239_030), None, "cut at {cut}");
+        }
     }
 
     #[test]
