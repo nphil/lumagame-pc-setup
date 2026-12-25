@@ -6,8 +6,11 @@
 # -RemoveApp only takes the PC app (docs/lumagame/pc-app.md) away again.
 # $env:FRAME_GENERATION = 'on' gives Nvidia's frame generation to games on an RTX 20 or 30, by a mod Nvidia has no part in (frames.cs); 'off' takes
 # it away again. Longshot gets Nvidia's files for it from Nvidia, under the licences in that download, which 'on' accepts. All three are remembered.
+# The account games run in gets a lighter Windows, without the desktop (docs/lumagame/light-game-mode.md); $env:LIGHT_GAMING = 'off' gives it the
+# usual one back and 'on' takes it away again. That is remembered too.
 param([switch]$Check, [switch]$RemoveApp, [string]$Name = 'Game', [securestring]$Password, [string]$Games = $env:GAMES_FOLDER,
-    [string[]]$Only = @($env:GAMES_ONLY -split ';' | Where-Object { $_ }), [string]$Frames = $env:FRAME_GENERATION, [string]$From = 'https://forge.invalid/pc')
+    [string[]]$Only = @($env:GAMES_ONLY -split ';' | Where-Object { $_ }), [string]$Frames = $env:FRAME_GENERATION, [string]$Light = $env:LIGHT_GAMING,
+    [string]$From = 'https://forge.invalid/pc')
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'   # its bar makes a download many times slower
 
@@ -500,6 +503,14 @@ if ($exe) {
         $set.PSObject.Properties.Remove('capture_monitor')   # the older name of `screen`, which it takes from there
         Punktfunk PUT /display/settings $set | Out-Null
     }
+    # In these play.exe takes the game off the TV's screen: one whose screen goes while it draws on it can stand still for good. No longer than
+    # that, as a TV that comes back gets a new screen all the same, and only after this one is gone.
+    Part "the TV's screen stays three seconds longer than the TV looks" {
+        $is = (Punktfunk GET /display/settings).settings.keep_alive
+        $is.mode -eq 'duration' -and $is.seconds -eq 3
+    } {
+        Punktfunk PUT /display/settings @{ keep_alive = @{ mode = 'duration'; seconds = 3 } } | Out-Null
+    }
     # For up to two minutes after a start Windows has not recognized the home network and treats it as a public one, where Punktfunk's own
     # rules do not count. These let the same ports in from the home network only.
     function Doors { Get-NetFirewallRule -DisplayName 'Punktfunk TCP', 'Punktfunk UDP' -ErrorAction SilentlyContinue }
@@ -671,7 +682,7 @@ if ($exe) {
     # more to bring an account to the screen, once or twice in every start after a sleep; a start that finds it there needs none.
     $program = "$resting\rest.exe"
     $beside = "$resting\play.exe"   # a copy, which stands beside a game
-    $sources = 'rest.cs', 'play.cs', 'frames.cs', 'fit.cs', 'smooth.cs', 'pad.cs', 'native.cs'
+    $sources = 'rest.cs', 'play.cs', 'frames.cs', 'fit.cs', 'smooth.cs', 'pad.cs', 'light.cs', 'aside.cs', 'native.cs'
     $tvScreen = 'Punktfunk', '2'   # how the display adapter is called that it makes for the TV, and how many times as fast as the stream it runs that screen
     $sources | ForEach-Object { Fetch $_ "$env:TEMP\$_" }
     $its = "$env:COMPUTERNAME\$Name"
@@ -687,9 +698,25 @@ if ($exe) {
     # A task whose program breaks or is ended stays ended, whatever it says about starting again. This one is due every minute, which does
     # nothing while the program runs.
     $always = New-ScheduledTaskTrigger -Once -At (Get-Date) -RepetitionInterval (New-TimeSpan -Minutes 1)
+    $itself = New-ScheduledTaskPrincipal -UserId $its -LogonType Interactive
+    # Should the companion not start where the desktop is left out, the account would stand on an empty screen. This does not depend on it.
+    $rescue = @'
+$me = (Get-Process -Id $PID).SessionId
+$without = Test-Path "$PSScriptRoot\shell.txt"   # not the policy: turned off while nobody was signed in, that goes only at the next sign-in
+Start-Sleep $(if ($without) { 60 } else { 20 })
+$mine = @(Get-Process rest, explorer -ErrorAction SilentlyContinue | Where-Object SessionId -eq $me)
+if ($mine.Name -contains 'explorer') { exit }
+if ($without -and ($mine | Where-Object { $_.Name -eq 'rest' -and $_.StartTime -lt (Get-Date).AddSeconds(-10) })) { exit }
+Start-Process "$env:SystemRoot\explorer.exe"
+'@
     $tasks = @(
         @{ name = 'LumaGame rest'; says = "Keeps the PC's screens black while nobody uses it, and shows the sign-in screen at the first key."
-            arguments = ''; as = New-ScheduledTaskPrincipal -UserId $its -LogonType Interactive; at = @((New-ScheduledTaskTrigger -AtLogOn -User $its), $always) }
+            arguments = ''; stays = $true; as = $itself; at = @((New-ScheduledTaskTrigger -AtLogOn -User $its), $always) }
+        @{ name = 'LumaGame desktop if need be'; says = "Gives '$Name' Windows' desktop when it was signed in without one and the companion did not start."
+            run = "$env:SystemRoot\System32\conhost.exe"; as = $itself; at = @(New-ScheduledTaskTrigger -AtLogOn -User $its)
+            arguments = "--headless powershell.exe -NoProfile -ExecutionPolicy Bypass -File `"$resting\desktop.ps1`"" }
+        @{ name = 'LumaGame stand back'; says = "Has every account but '$Name' stand back while the TV plays."
+            arguments = "aside `"$Name`""; stays = $true; as = $system; at = @((New-ScheduledTaskTrigger -AtStartup), $always) }
         @{ name = 'LumaGame bring back'; says = "Brings '$Name' back to the screen two minutes after somebody left or locked the PC."
             arguments = "bring `"$Name`""; as = $system; at = @((When 2 '' 'PT2M'), (When 7 '' 'PT2M')) }
         @{ name = 'LumaGame lock on wake'; says = "Has Windows lock every account when the PC wakes, except '$Name'."
@@ -704,27 +731,48 @@ if ($exe) {
         (Test-Path $program) -and (Test-Path $beside) -and
             -not ($sources | Where-Object { (Get-FileHash "$resting\$_" -ErrorAction SilentlyContinue).Hash -ne (Get-FileHash "$env:TEMP\$_").Hash }) -and
             "$(Get-Content "$resting\tv-screen.txt" -ErrorAction SilentlyContinue)" -eq "$tvScreen" -and
+            "$(Get-Content "$resting\desktop.ps1" -Raw -ErrorAction SilentlyContinue)".Trim() -eq $rescue.Trim() -and
             -not ($tasks | Where-Object { -not (Registered $_) })
     } {
-        Disable-ScheduledTask 'LumaGame rest' -ErrorAction SilentlyContinue | Out-Null
+        foreach ($one in 'LumaGame rest', 'LumaGame stand back') { Disable-ScheduledTask $one -ErrorAction SilentlyContinue | Out-Null }
         Get-Process rest, play -ErrorAction SilentlyContinue | Where-Object Path -in $program, $beside | Stop-Process -Force
         Start-Sleep 1
         $said = & "$env:SystemRoot\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo /target:winexe /platform:x64 /optimize+ /r:System.Windows.Forms.dll /r:System.Drawing.dll "/out:$program" ($sources | ForEach-Object { "$env:TEMP\$_" })
         if ($LASTEXITCODE) { throw "$($said | Select-Object -Last 2)" }
         Copy-Item $program $beside
         foreach ($task in $tasks) {
-            $action = @{ Execute = $program }
+            $action = @{ Execute = if ($task.run) { $task.run } else { $program } }
             if ($task.arguments) { $action.Argument = $task.arguments }
-            # The one that stays has no time limit; of the others, the last of several has the say.
-            $how = if ($task.arguments) { New-ScheduledTaskSettingsSet -MultipleInstances Queue -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit (New-TimeSpan -Minutes 5) }
+            # What stays has no time limit; of the others, the last of several has the say.
+            $how = if (-not $task.stays) { New-ScheduledTaskSettingsSet -MultipleInstances Queue -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit (New-TimeSpan -Minutes 5) }
             else { New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit ([TimeSpan]::Zero) }
             Register-ScheduledTask -TaskName $task.name -Force -Description $task.says -Action (New-ScheduledTaskAction @action) -Trigger $task.at -Principal $task.as -Settings $how | Out-Null
         }
         $sources | ForEach-Object { Copy-Item "$env:TEMP\$_" $resting }
         Set-Content "$resting\tv-screen.txt" $tvScreen
+        Set-Content "$resting\desktop.ps1" $rescue
         Set-Content "$resting\brought" ''   # no hand signed the account in, as after a start: it rests from the first moment
-        if (Get-Process explorer -IncludeUserName -ErrorAction SilentlyContinue | Where-Object UserName -eq $its) { Start-ScheduledTask 'LumaGame rest' }
+        if (Get-Process -IncludeUserName | Where-Object UserName -eq $its) { Start-ScheduledTask 'LumaGame rest' }
+        Start-ScheduledTask 'LumaGame stand back'
         Start-ScheduledTask 'LumaGame lock on wake'
+    }
+
+    # A lighter Windows for that account (light.cs): the companion in the desktop's place from its next sign-in, and the settings. A game of
+    # another store is started by that store, which may need the desktop, so with one on the list the account keeps it.
+    $off = $Light -eq 'off' -or ($Light -ne 'on' -and (Test-Path "$resting\light.txt"))
+    $listed = if ($Check) { @(Punktfunk GET /library | ForEach-Object { $_ }) } else { $list }
+    $others = @($listed | Where-Object { $_.id -notmatch '^(steam|own-games):' })
+    $shell = -not $off -and -not $others
+    $says = if ($off) { "'$Name' has Windows as it comes, and the other accounts run as ever" }
+    elseif ($others) { "'$Name' keeps Windows' desktop, which $(($others.title | Select-Object -First 3) -join ', ') may need" }
+    else { "'$Name' signs in without Windows' desktop" }
+    Part $says { (Test-Path "$resting\light.txt") -eq $off -and (Test-Path "$resting\shell.txt") -eq $shell } {
+        if ($off) { Set-Content "$resting\light.txt" 'off' } else { Remove-Item "$resting\light.txt" -ErrorAction SilentlyContinue }
+        if ($shell) { Set-Content "$resting\shell.txt" '' } else { Remove-Item "$resting\shell.txt" -ErrorAction SilentlyContinue }
+        Start-ScheduledTask 'LumaGame lock on wake'
+        do { Start-Sleep 1 } while ((Get-ScheduledTask 'LumaGame lock on wake').State -eq 'Running')
+        # An account that is signed in without the desktop gets it now.
+        if (-not $shell -and (Get-Process -IncludeUserName | Where-Object UserName -eq $its)) { Start-ScheduledTask 'LumaGame desktop if need be' }
     }
 
     # What a game's graphics programs become on the card, Nvidia's driver keeps. By itself it had less room than Longshot's 1.3 GB and one more

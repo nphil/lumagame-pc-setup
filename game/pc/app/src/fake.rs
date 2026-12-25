@@ -183,6 +183,9 @@ impl System for FakeSystem {
     fn steam_client(&self) -> Client {
         Client::Closed
     }
+    fn steam_moved(&self) -> (u64, u64) {
+        (0, 0)
+    }
     fn volume(&self, _: &Path) -> Option<Drive> {
         None
     }
