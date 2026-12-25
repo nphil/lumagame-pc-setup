@@ -268,12 +268,13 @@ if ($portal.description) { Must 'as one for one player, as its shop says' ($kind
 
 $zelda = $list | Where-Object id -like 'own-games:*'
 $zelda | ConvertTo-Json -Depth 6 | ForEach-Object { $_ -replace '"data:[^"]{60}[^"]*"', '"data: ..."' } | Write-Host
-if (@($zelda).Count -ne 1) {
+if (@($zelda).Count -ne 2) {
     & curl.exe -sSk -H "Authorization: Bearer $token" $at/plugin-access
     Get-Content "$env:ProgramData\punktfunk\plugin-state\own-games\*" -ErrorAction SilentlyContinue
     & $exe plugins list
 }
-Must 'of the games folder only the wanted game is on the list' (@($zelda).Count -eq 1 -and -not ($list.title -match 'TOTK'))
+Must 'of the games folder only the wanted game is on the list, with the way that needs no tool' (@($zelda).Count -eq 2 -and @($zelda.id -like '*-quick').Count -eq 1 -and -not ($list.title -match 'TOTK'))
+$zelda = $zelda | Where-Object id -notlike '*-quick'
 Must 'under its own name and console' ($zelda.title -eq 'The Legend of Zelda: Ocarina of Time' -and $zelda.platform -eq 'Switch 2')
 if ($zelda.description) { Must 'with the text of the remake, not of the game it remakes' ($zelda.release_year -eq 2026 -and $zelda.description -match 'remake') }
 else { Write-Host 'Wikipedia did not answer this time: no text to look at' }
@@ -523,6 +524,17 @@ Move-Mouse
 Start-Sleep 5
 Must 'and whoever uses it is left alone' ((Front) -eq $game)
 
+Write-Host '== a device of the owner asks for the screen while the account rests'
+Must 'Punktfunk is told what to run then' (@((& curl.exe -sSk -H "Authorization: Bearer $token" $at/hooks | ConvertFrom-Json).hooks | Where-Object run -like '*rest.exe" away').Count -eq 1)
+Rest-Anew
+Dark 'it rests'
+As-Game $rest 'away' 'away'
+Must 'the sign-in screen takes its place' (Until 20 { (Front) -ne $game })
+$gone = Get-Date
+Must 'and it is back two minutes later, as nobody signed in' (Until 200 { (Front) -eq $game })
+while (((Get-Date) - $gone).TotalSeconds -lt 130) { Start-Sleep 1 }
+Rest-Anew
+
 Write-Host '== somebody leaves the PC'
 As-Game 'tsdiscon.exe'
 Must 'the sign-in screen is there' (Until 20 { (Front) -ne $game })
@@ -673,7 +685,7 @@ New-Item -ItemType Directory "$frames\streamline" | Out-Null
 Set-Content "$frames\streamline\sl.interposer.dll" "Nvidia's"
 $build = "$version\builds\default"
 Must 'Longshot is on the list once for each way to play it' (Until 120 {
-    @(& curl.exe -sSk -H "Authorization: Bearer $token" $at/library | ConvertFrom-Json | ForEach-Object { $_ } | Where-Object id -like 'own-games:*').Count -eq 3
+    @(& curl.exe -sSk -H "Authorization: Bearer $token" $at/library | ConvertFrom-Json | ForEach-Object { $_ } | Where-Object id -like 'own-games:*').Count -eq 4
 })
 foreach ($way in '-120', '') {
     $its = "$($zelda.id)$way"
