@@ -411,7 +411,8 @@ impl Games {
         }
     }
 
-    /// Reads how far Steam is, and ends what is done or will not be. `moved` is what its program has written, and all it has moved.
+    /// Reads how far Steam is, and ends what is done or will not be. `written` is what its program has put on the drives since it was started, and
+    /// `all` what it has moved altogether.
     fn follow(&self, state: &mut State, steam: &Path, (written, all): (u64, u64), now: Millis) {
         let mut done = Vec::new();
         let mut failed = Vec::new();

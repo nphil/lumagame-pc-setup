@@ -173,11 +173,14 @@ pub fn told(steam: &Path, app: u32, since: u64) -> Told {
         } else if let Some(sizes) = says.strip_prefix("update started : ") {
             told.sizes = Sizes::of(sizes);
         } else if let Some(end) = says.strip_prefix("scheduler finished : ") {
-            if end.starts_with("removed") {
-                let result = end.split_once("(result ").and_then(|(_, rest)| rest.split_once(',')).map_or("", |(result, _)| result);
-                told.over = Some(if result == "No Error" { Ok(()) } else { Err(result.chars().filter(|c| c.is_ascii_alphanumeric() || *c == ' ').take(60).collect()) });
+            let result = end.split_once("(result ").and_then(|(_, rest)| rest.split_once(',')).map_or("", |(result, _)| result);
+            if !end.starts_with("removed") {
+                // It comes back to it, for a game's workshop items for one.
+                told.step = if result == "Suspended" { Step::Paused } else { Step::Waiting };
+            } else if result == "No Error" {
+                told.over = Some(Ok(()));
             } else {
-                told.step = Step::Paused;
+                told.over = Some(Err(result.chars().filter(|c| c.is_ascii_alphanumeric() || *c == ' ').take(60).collect()));
             }
         }
     }
@@ -338,6 +341,8 @@ mod tests {
         assert_eq!(told(dir.path(), 5, before).step, Step::Storing);
         say(&["AppID 5 scheduler finished : staying in schedule (result Suspended, state 0x40a) "]);
         assert_eq!(told(dir.path(), 5, before).step, Step::Paused);
+        say(&["AppID 5 scheduler finished : staying in schedule (result No Error, state 0xc) "]);
+        assert_eq!(told(dir.path(), 5, before), Told { step: Step::Waiting, sizes, over: None }, "its workshop items are next");
         say(&["AppID 5 App update changed : Running Update,Verifying Installed,", "Client version: 1797911173"]);
         assert_eq!(told(dir.path(), 5, before).step, Step::Waiting, "Steam was started anew");
         assert_eq!(told(dir.path(), 5, 1 << 40).over, Some(Ok(())), "a log that was begun anew is read from its start");
