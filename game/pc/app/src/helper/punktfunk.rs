@@ -11,7 +11,7 @@ use super::{ArtKind, System};
 use crate::types::{Millis, Stream};
 
 /// Endings of a game's id that are another way to play it.
-const WAYS: [&str; 2] = ["120", "rt"];
+const WAYS: [&str; 3] = ["quick", "120", "rt"];
 /// What stands before the command of a way that Lossless Scaling makes, and then where that is (game/pc/smooth.cs).
 const SCALED: &str = "LUMAGAME_SMOOTH=";
 /// Where Punktfunk serves the pictures of its library.

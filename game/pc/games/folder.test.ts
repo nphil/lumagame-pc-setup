@@ -115,14 +115,16 @@ test("Longshot is listed as the game it is and started the one way its guide all
   expect(alone.start).not.toContain("--profile");
 });
 
-test("with Nvidia's files at hand Longshot is listed once for each way to play it", () => {
+test("Longshot is listed once for each way to play it, two of them only with Nvidia's files at hand", () => {
   put("Switch 2/Alone/Longshot.exe");
   put("Switch 2/Alone/builds/default/longshot-game.exe");
   const files = path.dirname(put("streamline/sl.interposer.dll"));
-  const [sharp, smooth, traced] = games(root, ["Switch 2/Alone"], files).games.map(({ game }) => game);
-  expect([smooth!.id, traced!.id]).toEqual([`${sharp!.id}-120`, `${sharp!.id}-rt`]);
+  expect(games(root, ["Switch 2/Alone"]).games.map(({ game }) => game.title)).toEqual(["The Legend of Zelda: Ocarina of Time", "Zelda quick"]);
+  const [sharp, quick, smooth, traced] = games(root, ["Switch 2/Alone"], files).games.map(({ game }) => game);
+  expect([quick!.id, smooth!.id, traced!.id]).toEqual([`${sharp!.id}-quick`, `${sharp!.id}-120`, `${sharp!.id}-rt`]);
+  expect(quick!.start.slice(1, 3)).toEqual(["HOS_FPS_MAX=90", sharp!.start[1]!]);
   expect([smooth!.title, traced!.title]).toEqual(["Zelda 120 fps", "Zelda ray tracing"]);
-  expect([sharp, smooth, traced].map((way) => way!.start.join().match(/:frame_generation=(\d)/)![1])).toEqual(["0", "2", "2"]);
+  expect([sharp, quick, smooth, traced].map((way) => way!.start.join().match(/:frame_generation=(\d)/)![1])).toEqual(["0", "0", "2", "2"]);
   for (const way of [smooth, traced]) {
     // The size it is drawn at is one game's, whichever way it is played.
     expect(way!.start.slice(0, 2)).toEqual(sharp!.start.slice(0, 2));

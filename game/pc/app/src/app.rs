@@ -196,9 +196,10 @@ pub struct App {
 
 pub fn way_of(id: &str) -> Way {
     let (name, line) = match id {
+        "quick" => ("Quick", "Reacts quickest, softer"),
         "120" => ("Smooth", "120 fps, reacts later"),
         "rt" => ("Maximum graphics", "Ray tracing, reacts later"),
-        _ => ("Sharp", "Reacts quickest"),
+        _ => ("Sharp", "Reacts quickly"),
     };
     Way { id: id.into(), name: name.into(), line: line.into() }
 }
@@ -343,7 +344,7 @@ impl App {
             let library = self.library(Duration::from_secs(300)).unwrap_or_default();
             let found = |id: &str| library.iter().find(|g| g.id == id);
             let (game, way) = match played.game.rsplit_once('-') {
-                Some((base, way @ ("120" | "rt"))) if found(base).is_some() => (base.to_string(), way.to_string()),
+                Some((base, way @ ("quick" | "120" | "rt"))) if found(base).is_some() => (base.to_string(), way.to_string()),
                 _ => (played.game.clone(), String::new()),
             };
             let title = found(&game).map_or(played.title, |g| g.title.clone());
