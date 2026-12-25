@@ -196,9 +196,9 @@ pub struct App {
 
 pub fn way_of(id: &str) -> Way {
     let (name, line) = match id {
-        "120" => ("Smooth", "120 fps"),
-        "rt" => ("Maximum graphics", "Ray tracing, 60 fps"),
-        _ => ("Sharp", "The game's own frames"),
+        "120" => ("Smooth", "120 fps, reacts later"),
+        "rt" => ("Maximum graphics", "Ray tracing, reacts later"),
+        _ => ("Sharp", "Reacts quickest"),
     };
     Way { id: id.into(), name: name.into(), line: line.into() }
 }
