@@ -338,7 +338,18 @@ class Game {
     /// It is to begin again, once the game fills the TV.
     bool returns;
     readonly string id;
-    string Program() { return start.Substring(0, start.Length - After(start).Length).Trim(' ', '"'); }
+    string Program() { return InUse(start.Substring(0, start.Length - After(start).Length).Trim(' ', '"')); }
+
+    /// Longshot keeps its versions beside each other, and the one built last is in use, as for the list (games/known.ts). An update and Undo change that
+    /// in a moment, and the list says so up to a minute later.
+    static string InUse(string program) {
+        var at = Regex.Match(program, @"^(.+\\versions)\\[^\\]+\\(Longshot\.exe)$", RegexOptions.IgnoreCase);
+        if (!at.Success || !Directory.Exists(at.Groups[1].Value)) return program;
+        Func<string, DateTime> built = version => !Directory.Exists(version + "\\builds") ? DateTime.MinValue
+            : Directory.GetDirectories(version + "\\builds").Select(one => File.GetLastWriteTimeUtc(one + "\\longshot-game.exe")).DefaultIfEmpty().Max();
+        return Directory.GetDirectories(at.Groups[1].Value).Where(version => !Path.GetFileName(version).StartsWith("."))
+            .OrderByDescending(built).Select(version => Path.Combine(version, at.Groups[2].Value)).FirstOrDefault(File.Exists) ?? program;
+    }
 
     /// `steam NUMBER KIND FOLDER` is a game of Steam's, anything else a program with its arguments.
     static Game Of(string command, string[] words) {
@@ -346,12 +357,12 @@ class Game {
         return words[0] == "steam" ? new SteamGame(command, words) : new Game(command);
     }
 
-    /// What tells one game from another. That it is to be smooth is nothing it knows of, and the folder and the kind of one of Steam's can change while
-    /// it is open.
+    /// What tells one game from another. That it is to be smooth is nothing it knows of, the folder and the kind of one of Steam's can change while
+    /// it is open, and the list may have heard of an update only since.
     static string NameOf(string command) {
         if (command.TrimStart('"').StartsWith(Smooth.Setting + "=")) command = After(command);
         var steam = Regex.Match(command, "^\"?steam\"? +\"?([0-9]+)");
-        return steam.Success ? "steam " + steam.Groups[1].Value : command;
+        return steam.Success ? "steam " + steam.Groups[1].Value : Regex.Replace(command, @"\\versions\\[^\\]+\\(?=Longshot\.exe)", @"\versions\", RegexOptions.IgnoreCase);
     }
 
     /// The command, who stood beside the game, and the game's programs.

@@ -184,6 +184,22 @@ $token = (Get-Content "$env:ProgramData\punktfunk\mgmt-token" -Raw).Trim() -repl
 $at = ((Get-Content "$env:ProgramData\punktfunk\mgmt-endpoint" -Raw).Trim() -replace '^.*=', '') + '/api/v1'
 Must "Punktfunk is at $at" ($at -eq "https://127.0.0.1:$(if ($BesideSunshine) { 47991 } else { 47990 })/api/v1")
 
+Write-Host '== the version of Longshot in use'
+$rules = [Reflection.Assembly]::LoadFile('C:\ProgramData\LumaGame\play.exe').GetType('Game')
+function Of-Game($name, $value) { $rules.GetMethod($name, [Reflection.BindingFlags]'NonPublic,Static').Invoke($null, [object[]]@($value)) }
+$all = "$env:TEMP\made up\versions"
+$days = @{ v1 = -9; v3 = -8; v2 = -7; '.v4' = -6 }   # v2 was built last; .v4 is what Undo set aside
+foreach ($one in $days.Keys) {
+    New-Item -ItemType Directory -Force "$all\$one\builds\default" | Out-Null
+    Set-Content "$all\$one\Longshot.exe" 'x'
+    Set-Content "$all\$one\builds\default\longshot-game.exe" 'x'
+    (Get-Item "$all\$one\builds\default\longshot-game.exe").LastWriteTimeUtc = [DateTime]::UtcNow.AddDays($days[$one])
+}
+Must 'the version built last starts, whichever one the list still names' (('v1', 'v2', 'v4' | Where-Object { (Of-Game InUse "$all\$_\Longshot.exe") -eq "$all\v2\Longshot.exe" }).Count -eq 3)
+Must 'any other program is the one named' (('D:\Games\PC\versions\1\Game.exe', "$env:TEMP\none\versions\v1\Longshot.exe", 'steam' | Where-Object { (Of-Game InUse $_) -eq $_ }).Count -eq 3)
+$named = 'v1', 'v2' | ForEach-Object { Of-Game NameOf "`"LUMAGAME_ID=own-games:z`" `"D:\Zelda\versions\$_\Longshot.exe`" --profile `"D:\Zelda\profiles\a`"" } | Select-Object -Unique
+Must 'an update makes no other game of one that waits' (@($named).Count -eq 1 -and $named -like '*profiles\a*')
+
 Write-Host '== a game at the size of the TV'
 $fit = [Reflection.Assembly]::LoadFile('C:\ProgramData\LumaGame\play.exe').GetType('Fit')
 function Of-Fit($name, $values) { $fit.GetMethod($name, [Reflection.BindingFlags]'NonPublic,Static').Invoke($null, [object[]]$values) }
