@@ -544,6 +544,12 @@ function Still($program) { (Open $program) -and -not (Threads $program | Where-O
 function Noted($text) { [bool]((Get-Content C:\Users\Game\AppData\Local\LumaGame\play.txt -ErrorAction SilentlyContinue) -match $text) }
 function To-Start($id) { Set-Content "$env:TEMP\start.json" (@{ app_id = $id } | ConvertTo-Json -Compress) -Encoding ascii }
 function Open($program) { @(Get-Process $program -ErrorAction SilentlyContinue) }
+# Two minutes after a leaving the PC rests again, whatever came between, so the one before has its turn first.
+function Leave {
+    while (((Get-Date) - $script:gone).TotalSeconds -lt 130) { Start-Sleep 1 }
+    $script:gone = Get-Date
+    As-Game 'tsdiscon.exe'
+}
 Rest-Anew   # as on a PC: the key Punktfunk presses for a game that starts is not one of the desk's
 Dark 'the PC rests'
 Ask launch
@@ -553,7 +559,7 @@ $first = (Beside).ProcessId
 Start-Sleep 5
 Write-Host "its threads: $((Threads longshot-game | Group-Object | ForEach-Object { "$($_.Count) $($_.Name)" }) -join ', ')"
 Must 'and moves, with the account on the screen' ((Front) -eq $game -and -not (Still longshot-game))
-As-Game 'tsdiscon.exe'
+Leave
 Must 'it stands still once the account is off the screen' (Until 30 { Still longshot-game })
 Must 'Punktfunk has started anew' (Until 60 { (Seen).seat.state -eq 'stopped' })
 & curl.exe -sSk -X POST -H "Authorization: Bearer $token" "$at/profiles/$id/wake"
@@ -629,7 +635,7 @@ if ($kind -eq 'single') { Must 'and the game stands still by then' (Until 10 { S
 Streams 'true'
 Must 'it goes on when the TV looks again' (Until 10 { (Noted 'the TV looks again') -and -not (Still rehearsal) })
 Set-Content $tv $usual
-As-Game 'tsdiscon.exe'
+Leave
 if ($kind -eq 'single') { Must 'it stands still once the account is off the screen' (Until 40 { Still rehearsal }) }
 else { Must 'it goes on without a sound, as one that is played with others' (Until 40 { Noted 'goes on without a sound' }) }
 Must 'Punktfunk has started anew here too' (Until 60 { (Seen).seat.state -eq 'stopped' })
@@ -739,7 +745,7 @@ Must 'when nobody looks the one over the game is gone, and another is ready' (Un
 $ready = (Open LosslessScaling).Id
 Streams 'true'
 Must 'which begins with the return' (Until 10 { (Open LosslessScaling).Id -eq $ready -and "$(Get-Content C:\Users\Game\AppData\Local\LumaGame\play.txt -Raw)" -match '(?s)the TV looks again.*Lossless Scaling has begun' })
-As-Game 'tsdiscon.exe'
+Leave
 Must 'nor does that one stay over the game when the account is off the screen' (Until 60 { (Open LosslessScaling).Id -ne $ready })
 Must 'Punktfunk has started anew here too' (Until 60 { (Seen).seat.state -eq 'stopped' })
 & curl.exe -sSk -X POST -H "Authorization: Bearer $token" "$at/profiles/$id/wake"
