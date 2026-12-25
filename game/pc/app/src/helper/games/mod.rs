@@ -32,6 +32,8 @@ const AGAIN: Millis = 2 * 60_000;
 const AWAKE_FOR: Millis = 60 * 60_000;
 /// A game Steam has taken off its list is given up after this long.
 const LOST: Millis = 60_000;
+/// Punktfunk's list of games is made anew at most once a minute. What it has not taken up after this long is not waited for.
+const LISTED: Millis = 90_000;
 /// After a game ends, this long passes before Steam is touched: another may be started.
 const AFTER_PLAY: Millis = 60_000;
 const SIZE_KEPT: Duration = Duration::from_secs(600);
@@ -61,17 +63,23 @@ struct Work {
     mark: (u32, Step, u64),
     /// Given up then, so that the PC can sleep.
     until: Option<Millis>,
+    /// Since when Steam is through with it. The job goes on until the list has the game, or no longer has it: ended sooner, the TV would
+    /// read the list as it was before.
+    through: Option<Millis>,
 }
 
 impl Work {
     fn new(app: u32, action: Action, library: &Path, title: String, now: Millis) -> Work {
         let until = (action == Action::Update).then_some(now + AWAKE_FOR);
         let mark = (0, Step::Waiting, 0);
-        Work { app, action, library: library.into(), title, sent: None, stopping: false, log: 0, told: Told::default(), began: None, written: 0, quiet: now, mark, until }
+        Work { app, action, library: library.into(), title, sent: None, stopping: false, log: 0, told: Told::default(), began: None, written: 0, quiet: now, mark, until, through: None }
     }
 
     /// Whether Steam has to be closed before this can be handed over.
     fn needs_closing(&self, steam: &Path) -> bool {
+        if self.through.is_some() {
+            return false;
+        }
         if self.stopping {
             return true;
         }
@@ -190,6 +198,7 @@ fn at_it(told: &Told) -> bool {
 fn job_of(action: Action, told: &Told, work: Option<&Work>, now: Millis) -> Job {
     let step = match work {
         Some(w) if w.stopping => "Stopping",
+        Some(w) if w.through.is_some() => "Finishing",
         _ if action == Action::Remove => "Removing",
         Some(w) if w.sent.is_none() => "Waiting",
         _ => match told.step {
@@ -224,7 +233,9 @@ impl Games {
             let playing = played(system);
             let mut state = self.lock();
             let at = state.queue.iter().position(|w| w.app == app).ok_or("Nothing runs on that game.")?;
-            if state.queue[at].sent.is_none() {
+            if state.queue[at].through.is_some() {
+                return Err("That is done already.".into());
+            } else if state.queue[at].sent.is_none() {
                 state.queue.remove(at);
             } else if playing {
                 return Err(PLAYING.into());
@@ -307,6 +318,7 @@ impl Games {
             state.queue.retain(|w| w.until.is_none_or(|until| now < until));
             if playing {
                 // Steam holds its downloads back while a game runs, and is left alone.
+                state.queue.retain(|w| w.through.is_none());
                 for work in &mut state.queue {
                     work.quiet = now;
                     work.until = work.until.map(|_| now + AWAKE_FOR);
@@ -342,7 +354,7 @@ impl Games {
                 (Ok(player), Client::Closed) => {
                     for (app, action, library, stopping) in &due {
                         match apply(&**player, &steam, library, *app, *action, *stopping) {
-                            Ok(()) => closed_for.push((*app, *stopping || *action == Action::Remove)),
+                            Ok(()) => closed_for.push((*app, *stopping)),
                             Err(why) => failed.push((*app, why)),
                         }
                     }
@@ -360,11 +372,12 @@ impl Games {
         if !waiting && state.closing.take().is_some() {
             state.reopen = true;
         }
-        for (app, done) in closed_for {
-            if done {
+        for (app, stopped) in closed_for {
+            if stopped {
                 state.queue.retain(|w| w.app != app);
             } else if let Some(work) = state.queue.iter_mut().find(|w| w.app == app) {
                 (work.sent, work.quiet, work.log) = (Some(now), now, steam::since(&steam, app));
+                work.through = (work.action == Action::Remove).then_some(now);
             }
         }
 
@@ -373,8 +386,28 @@ impl Games {
             self.follow(&mut state, &steam, system.steam_moved(), now);
         }
         state.reopen &= !state.queue.is_empty();
+        let through = state.queue.iter().any(|w| w.through.is_some());
+        drop(state);
+        if through {
+            self.settle(system, now);
+        }
+        let mut state = self.lock();
         state.running = !state.queue.is_empty() || state.closing.is_some();
         state.running
+    }
+
+    /// Ends what the list of games shows as it is now.
+    fn settle(&self, system: &dyn System, now: Millis) {
+        let listed = punktfunk::library(system).map(|titles| titles.iter().filter_map(|t| app_of(&t.id)).collect::<BTreeSet<_>>());
+        self.lock().queue.retain(|work| {
+            let Some(since) = work.through else { return true };
+            let before = |listed: &BTreeSet<u32>| listed.contains(&work.app) == (work.action == Action::Remove);
+            let waits = now.saturating_sub(since) < LISTED && listed.as_ref().is_ok_and(before);
+            if !waits {
+                log(&format!("steam {}: done", work.app));
+            }
+            waits
+        });
     }
 
     /// Asks Steam for the checks, and sees that it is there for what it has to do.
@@ -398,7 +431,7 @@ impl Games {
                 Err(why) => failed.push((work.app, why)),
             }
         }
-        let wanted = state.reopen || state.queue.iter().any(|w| w.sent.is_some());
+        let wanted = state.reopen || state.queue.iter().any(|w| w.sent.is_some() && w.through.is_none());
         if wanted && client == Client::Closed && state.opened.is_none_or(|at| now.saturating_sub(at) >= AGAIN || state.reopen) {
             state.opened = Some(now);
             if let Err(why) = start_steam(&**player, steam, &["-silent"]) {
@@ -417,7 +450,7 @@ impl Games {
         let mut done = Vec::new();
         let mut failed = Vec::new();
         let mut moved = false;
-        for work in state.queue.iter_mut().filter(|w| !w.stopping && w.sent.is_some()) {
+        for work in state.queue.iter_mut().filter(|w| !w.stopping && w.sent.is_some() && w.through.is_none()) {
             let Some(found) = steam::manifest(&work.library, work.app) else {
                 if now.saturating_sub(work.quiet) > LOST {
                     failed.push((work.app, "Steam took the game off its list.".to_string()));
@@ -435,7 +468,7 @@ impl Games {
                 _ => found.installed() && !found.pending(),
             };
             if over {
-                done.push(work.app);
+                if work.action == Action::Install { work.through = Some(now) } else { done.push(work.app) }
                 continue;
             }
             if matches!(work.told.step, Step::Fetching | Step::Storing) {
@@ -555,7 +588,7 @@ impl Games {
                 .filter(|m| job.is_none() && m.needs_update())
                 .map(|m| Newer { version: None, bytes: Some(m.to_fetch.saturating_sub(m.fetched)).filter(|&b| b > 0) });
             let can = match (work, &job, manifest) {
-                (Some(w), _, _) if w.stopping || w.action == Action::Remove && w.sent.is_some() => Vec::new(),
+                (Some(w), _, _) if w.stopping || w.through.is_some() => Vec::new(),
                 (Some(_), _, _) => vec![Action::Stop],
                 (None, Some(_), _) => Vec::new(),
                 (None, None, Some(m)) if m.flags & steam::PLAYED != 0 => Vec::new(),
@@ -787,6 +820,33 @@ mod tests {
         assert!(!folder.exists() && pc.flags("D", PORTAL).is_none());
         assert_eq!(pc.started(), ["-shutdown", "-silent"], "and Steam is there again");
         assert!(pc.shelf().games.is_empty());
+    }
+
+    #[test]
+    fn a_game_that_came_or_went_is_told_once_the_list_of_games_has_it_so() {
+        let mut pc = pc();
+        fn lists(pc: &mut Pc, titles: &str) {
+            pc.system.answers.insert("/api/v1/library", titles.as_bytes().to_vec());
+        }
+        let step = |pc: &Pc| pc.game(620).job.map(|j| j.step);
+        lists(&mut pc, "[]");
+        pc.ask(620, Action::Install).unwrap();
+        pc.step();
+        pc.client(Client::Open);
+        pc.says("D", 620, r#""StateFlags" "4""#);
+        assert!(pc.step());
+        assert_eq!((step(&pc), pc.game(620).can), (Some("Finishing".into()), Vec::new()));
+        assert!(pc.ask(620, Action::Stop).is_err(), "which would take the game away again");
+        lists(&mut pc, r#"[{"id":"steam:620","store":"steam","title":"Portal 2","art":{}}]"#);
+        assert!(!pc.step());
+
+        pc.ask(620, Action::Remove).unwrap();
+        pc.step();
+        pc.client(Client::Closed);
+        assert!(pc.step() && pc.flags("D", 620).is_none());
+        assert_eq!(step(&pc), Some("Finishing".into()));
+        pc.wait(LISTED);
+        assert!(!pc.step(), "it is not waited for for ever");
     }
 
     #[test]
