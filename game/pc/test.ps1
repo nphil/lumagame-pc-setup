@@ -694,7 +694,7 @@ Ask end
 Must 'and ends as any other' (Until 40 { (Open rehearsal).Count -eq 0 -and (Open play).Count -eq 0 -and (State) -in '', 'exited' })
 Remove-Item C:\Users\Public\window.txt, C:\Users\Public\steam.txt
 Remove-Item "$frames\*" -Recurse
-Stop-Process -Name steam -Force
+Open steam | Stop-Process -Force
 To-Start 'steam:400'
 Ask launch
 Must 'Steam is asked for it once more' (Until 30 { Test-Path C:\Users\Public\steam.txt })
