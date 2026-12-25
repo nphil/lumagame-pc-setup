@@ -56,24 +56,30 @@ public static class Screen {
 }
 '@
 
-if ($BesideSunshine) {
-    # What the setup meets on a PC with Sunshine or Apollo: a service of that name, and its own page on 47990, which has an answer to
-    # everything asked there.
-    New-Service SunshineService -BinaryPathName "$env:SystemRoot\System32\svchost.exe -k none" -StartupType Automatic | Out-Null
-    $page = "$env:TEMP\sunshine"
-    cmd /c "`"C:\Program Files\Git\usr\bin\openssl.exe`" req -x509 -newkey rsa:2048 -nodes -keyout $page.key -out $page.crt -days 2 -subj /CN=sunshine >nul 2>nul"
+# A program's own page on this PC, which gives what is in the file then as the answer to everything asked there.
+function Page($port, $status, $file) {
+    $page = "$env:TEMP\page"
+    cmd /c "`"C:\Program Files\Git\usr\bin\openssl.exe`" req -x509 -newkey rsa:2048 -nodes -keyout $page$port.key -out $page$port.crt -days 2 -subj /CN=page >nul 2>nul"
     Set-Content "$page.py" @'
-import http.server, ssl, sys
+import http.server, pathlib, ssl, sys
+name, port, status, file = sys.argv[1:]
 class Page(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
-        body = b'{"error":"Not Found","status_code":404}'
-        self.send_response(404); self.send_header("Content-Length", str(len(body))); self.end_headers(); self.wfile.write(body)
+        body = pathlib.Path(file).read_bytes()
+        self.send_response(int(status)); self.send_header("Content-Length", str(len(body))); self.end_headers(); self.wfile.write(body)
     do_POST = do_PUT = do_GET
-server = http.server.ThreadingHTTPServer(("0.0.0.0", 47990), Page)
-context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER); context.load_cert_chain(sys.argv[1] + ".crt", sys.argv[1] + ".key")
+server = http.server.ThreadingHTTPServer(("0.0.0.0", int(port)), Page)
+context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER); context.load_cert_chain(name + ".crt", name + ".key")
 server.socket = context.wrap_socket(server.socket, server_side=True); server.serve_forever()
 '@
-    Start-Process python -ArgumentList "$page.py", $page -WindowStyle Hidden
+    Start-Process python -ArgumentList "$page.py", "$page$port", $port, $status, $file -WindowStyle Hidden
+}
+
+if ($BesideSunshine) {
+    # What the setup meets on a PC with Sunshine or Apollo: a service of that name, and its page on 47990.
+    New-Service SunshineService -BinaryPathName "$env:SystemRoot\System32\svchost.exe -k none" -StartupType Automatic | Out-Null
+    Set-Content C:\Users\Public\sunshine.json '{"error":"Not Found","status_code":404}' -Encoding ascii
+    Page 47990 404 C:\Users\Public\sunshine.json
     Must 'the stand-in for Sunshine answers on 47990' (Until 20 { (& curl.exe -sk --max-time 2 https://127.0.0.1:47990/x) -match 'Not Found' })
 }
 
@@ -583,13 +589,30 @@ Must 'Steam finds on its list what Windows has, and nothing else' ((@(Get-ChildI
 # What Punktfunk says of it: 'window' once it is on the screen, nothing or 'exited' when it is over. A start before that would be of one that runs.
 function State($id = 'steam:400') { "$(((& curl.exe -sSk -H "Authorization: Bearer $token" $at/status | ConvertFrom-Json).games | Where-Object app_id -eq $id).state)" }
 Must 'and only then on the screen for Punktfunk, which did not start it' (Until 20 { (State) -eq 'window' })
+# Nothing is streamed here: a stand-in says what Punktfunk does while something is, and in the seconds the TV's screen is there after it.
+function Streams($so) { [IO.File]::WriteAllText('C:\Users\Public\stream.json', "{`"video_streaming`":$so}") }
+$endpoint = "$env:ProgramData\punktfunk\mgmt-endpoint"
+$own = Get-Content $endpoint -Raw
+Streams 'true'
+Page 47995 200 C:\Users\Public\stream.json
+Must 'the stand-in for the stream answers' (Until 20 { (& curl.exe -sk --max-time 2 https://127.0.0.1:47995/x) -match 'true' })
+function Listen-There { [IO.File]::WriteAllText($endpoint, 'PUNKTFUNK_MGMT_URL=https://127.0.0.1:47995') }
+Listen-There
+Start-Sleep 5
+Must 'the game goes on while the TV looks' (-not (Still rehearsal) -and -not (Noted 'the TV leaves'))
+Streams 'false'
+Must 'the TV has left before its screen goes' (Until 10 { Noted 'the TV leaves' })
+if ($kind -eq 'single') { Must 'and the game stands still by then' (Until 10 { Still rehearsal }) }
+Streams 'true'
+Must 'it goes on when the TV looks again' (Until 10 { (Noted 'the TV looks again') -and -not (Still rehearsal) })
 Set-Content $tv $usual
 As-Game 'tsdiscon.exe'
 if ($kind -eq 'single') { Must 'it stands still once the account is off the screen' (Until 40 { Still rehearsal }) }
 else { Must 'it goes on without a sound, as one that is played with others' (Until 40 { Noted 'goes on without a sound' }) }
 Must 'Punktfunk has started anew here too' (Until 60 { (Seen).seat.state -eq 'stopped' })
 & curl.exe -sSk -X POST -H "Authorization: Bearer $token" "$at/profiles/$id/wake"
-Must 'and moves when the account is back' (Until 60 { (Front) -eq $game -and -not (Still rehearsal) })
+# Punktfunk writes its own address there whenever it starts.
+Must 'and moves when the account is back' (Until 60 { Listen-There; (Front) -eq $game -and -not (Still rehearsal) })
 Must 'with Punktfunk ready' (Until 60 { (Seen).seat.state -eq 'ready' })
 Rest-Anew
 Must 'the PC runs as before without the TV' (Until 30 { (powercfg /getactivescheme) -match $balanced })
@@ -602,6 +625,7 @@ Must 'the next Play goes on with the open one' ((Open rehearsal).Count -eq 1 -an
 Ask end
 Must 'it ends when Punktfunk is asked to end it, and Steam stays' (Until 40 { (Open rehearsal).Count -eq 0 -and (Open play).Count -eq 0 -and (Open steam).Count -eq 1 })
 Must 'which Punktfunk notices' (Until 20 { (State) -in '', 'exited' })
+[IO.File]::WriteAllText($endpoint, $own)
 Set-Content C:\Users\Public\ask.txt ''
 Stop-Process -Name steam -Force
 Set-Content $tv $card
@@ -671,17 +695,26 @@ $made = ([xml](Get-Content 'C:\Users\Game\AppData\Local\Lossless Scaling\Setting
 Must "and makes what the screen takes, $($made.LSFG3Target) a second" ($made.FrameGeneration -eq 'LSFG4' -and [int]$made.LSFG3Target -gt 1)
 Start-Sleep 12
 Must 'it is left alone from then on' ((Open LosslessScaling).Count -eq 1 -and -not (Noted 'Lossless Scaling has ended'))
+$over = (Open LosslessScaling).Id
+Listen-There
+Start-Sleep 5
+Streams 'false'
+Must 'when nobody looks the one over the game is gone, and another is ready' (Until 20 { $ready = (Open LosslessScaling).Id; $ready -and $ready -ne $over })
+$ready = (Open LosslessScaling).Id
+Streams 'true'
+Must 'which begins with the return' (Until 10 { (Open LosslessScaling).Id -eq $ready -and "$(Get-Content C:\Users\Game\AppData\Local\LumaGame\play.txt -Raw)" -match '(?s)the TV looks again.*Lossless Scaling has begun' })
 As-Game 'tsdiscon.exe'
-Must 'nothing of it stays while the TV is away' (Until 60 { (Open LosslessScaling).Count -eq 0 })
+Must 'nor does that one stay over the game when the account is off the screen' (Until 60 { (Open LosslessScaling).Id -ne $ready })
 Must 'Punktfunk has started anew here too' (Until 60 { (Seen).seat.state -eq 'stopped' })
 & curl.exe -sSk -X POST -H "Authorization: Bearer $token" "$at/profiles/$id/wake"
 Must 'the account is back' (Until 60 { (Front) -eq $game -and (Seen).seat.state -eq 'ready' })
 # Seen before the next Play, whose program takes the game over and writes a log of its own.
-Must 'and it begins again as the game goes on' (Until 60 { (Open LosslessScaling).Count -eq 1 -and "$(Get-Content C:\Users\Game\AppData\Local\LumaGame\play.txt -Raw)" -match '(?s)the game goes on.*Lossless Scaling has begun' })
+Must 'and it begins again as the game goes on' (Until 60 { Listen-There; (Open LosslessScaling).Count -eq 1 -and "$(Get-Content C:\Users\Game\AppData\Local\LumaGame\play.txt -Raw)" -match '(?s)stands still.*stands still.*the game goes on.*Lossless Scaling has begun' })
 Ask launch
 Start-Sleep 14
 Ask end
 Must 'and is gone with the game' (Until 40 { (Open rehearsal).Count -eq 0 -and (Open play).Count -eq 0 -and (Open LosslessScaling).Count -eq 0 })
+[IO.File]::WriteAllText($endpoint, $own)
 Set-Content $tv $usual
 
 Write-Host '== what had the other account stand back ends while the TV plays'
