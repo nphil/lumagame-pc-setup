@@ -32,6 +32,7 @@ static class Program {
         if (args.Length == 2 && args[0] == "bring") { Accounts.Bring(args[1]); return; }
         if (args.Length == 2 && args[0] == "lock") { Accounts.Lock(args[1]); Accounts.StartsNothing(args[1]); return; }
         if (args.Length == 2 && args[0] == "aside") { Aside.Run(args[1]); return; }
+        if (args.Length == 1 && args[0] == "away") { Accounts.GiveWay(); return; }
         if (args.Length > 1 && (args[0] == "play" || args[0] == "beside")) {
             Native.SetProcessDpiAwarenessContext(new IntPtr(-4));
             bool isNew = args[0] == "play";
@@ -341,6 +342,15 @@ static class Accounts {
         File.WriteAllText(mark, "");
         File.SetLastWriteTimeUtc(mark, DateTime.UtcNow);
         if (!Native.WTSConnectSession(its, there, "", true)) throw new Win32Exception();
+    }
+
+    /// A device of the owner's shows the PC's screen, and this account rests on it, black: Windows' sign-in screen takes its place, from where
+    /// he gets to his own desktop. Punktfunk runs this in whichever account is on the screen; in any but this one it does nothing.
+    public static void GiveWay() {
+        int own = Process.GetCurrentProcess().SessionId;
+        if (Native.FindWindowW(null, Rest.Title) == IntPtr.Zero || Native.WTSGetActiveConsoleSessionId() != own) return;
+        if (Array.Exists(Process.GetProcessesByName("play"), one => one.SessionId == own)) return;   // the TV's game stands there
+        Native.WTSDisconnectSession(IntPtr.Zero, -1, false);
     }
 
     public static void Lock(string name) {

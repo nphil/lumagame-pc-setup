@@ -757,6 +757,19 @@ Start-Process "$env:SystemRoot\explorer.exe"
         Start-ScheduledTask 'LumaGame lock on wake'
     }
 
+    # Punktfunk's owner profile shows a device of the owner's whatever is on the PC's screen. After a start of the PC that is this account, resting
+    # and black, and the owner's own profile opens only once he has signed in. This has Windows' sign-in screen there instead.
+    $owner = @(Punktfunk GET /profiles | ForEach-Object { $_ } | Where-Object owner)[0].id
+    if ($owner) {
+        $way = @{ on = 'stream.started'; filter = @{ profile = $owner }; run = "`"$program`" away" }
+        Part "a device that asks for the PC's screen while '$Name' rests gets Windows' sign-in screen" {
+            @((Punktfunk GET /hooks).hooks | Where-Object { $_.run -eq $way.run -and $_.filter.profile -eq $owner }).Count -eq 1
+        } {
+            $kept = @((Punktfunk GET /hooks).hooks | Where-Object { $_ -and $_.run -ne $way.run })
+            Punktfunk PUT /hooks @{ hooks = $kept + $way } | Out-Null
+        }
+    }
+
     # A lighter Windows for that account (light.cs): the companion in the desktop's place from its next sign-in, and the settings. A game of
     # another store is started by that store, which may need the desktop, so with one on the list the account keeps it.
     $off = $Light -eq 'off' -or ($Light -ne 'on' -and (Test-Path "$resting\light.txt"))
