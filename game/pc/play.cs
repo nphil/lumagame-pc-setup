@@ -414,6 +414,7 @@ class Game {
     public static Game Start(string command, string[] words) {
         var game = Of(command, words);
         Native.TvFirst();
+        for (int i = 0; i < 25 && !Sound.ToTv(); i++) System.Threading.Thread.Sleep(200);   // a game keeps the loudspeaker it opens
         Native.LetComeForward();
         game.Begin();
         return game;
@@ -571,6 +572,7 @@ class Game {
         var at = new Rectangle(tv.X + (tv.Width - size.Width) / 2, tv.Y + (tv.Height - size.Height) / 2, size.Width, size.Height);
         ThreadPool.QueueUserWorkItem(delegate { Native.WithoutFrame(window, at); });
     }
+
     /// As large as the TV's screen, or nearly.
     static bool Covers(Rectangle one, Rectangle tv) { return one.Width * 10 >= tv.Width * 9 && one.Height * 10 >= tv.Height * 9; }
 
@@ -600,7 +602,13 @@ class Game {
         Note();
     }
 
-    public void IsHeardAlone() { Sound.Only(Live().ConvertAll(one => one.Id)); }
+    /// Heard on the TV, and nothing beside it.
+    public void IsHeardAlone() {
+        var its = Live().ConvertAll(one => one.Id);
+        if (Sound.ToTv() && fetched < 3 && ++looks % 5 == 0 && Sound.Fetch(its)) fetched++;
+        Sound.Only(its);
+    }
+    int looks, fetched;
 
     /// Nothing about it is still to come that a look a second brings sooner.
     public bool Settled { get { return (smooth == null || smooth.Settled) && !IsInWindow; } }

@@ -8,7 +8,7 @@ export function smooth(games: Game[], program?: string): Game[] {
   if (!program) return games;
   const ids = new Set(games.map((game) => game.id));
   return games.flatMap((game) => {
-    const base = game.id.replace(/-(120|rt)$/, "");
+    const base = game.id.replace(/-(120|rt|quick)$/, "");
     if (ids.has(`${game.id}-120`) || (base !== game.id && ids.has(base))) return [game];
     return [game, { ...game, id: `${game.id}-120`, title: `${game.title} 120 fps`, start: [`LUMAGAME_SMOOTH=${program}`, ...game.start] }];
   });
