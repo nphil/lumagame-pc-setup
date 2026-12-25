@@ -55,6 +55,9 @@ class Play : Form {
     /// that has the screen to itself loses it to such a window, and the picture breaks off (Slime Rancher 2).
     Black dot;
     readonly System.Windows.Forms.Timer blinks = new System.Windows.Forms.Timer { Interval = 100 };
+    /// Lies behind everything on the TV. Without a desktop Windows has a dark grey there, which would stand around the picture a game shows first,
+    /// and around one that opens in a window.
+    Black sheet;
     readonly Pad pad = new Pad();
     /// Never seen. The window that stands beside a game belongs to it until the TV is to see the screen.
     readonly Form holder = new Form();
@@ -71,6 +74,12 @@ class Play : Form {
         StartPosition = FormStartPosition.Manual;
         Opacity = 0;
         this.left = left;
+    }
+
+    /// Before the game starts, and never again: one that has the screen to itself may lose it to a window that comes or goes.
+    public void Darken() {
+        var on = Native.Screens().Find(s => s.Tv);
+        if (on.Tv && !Light.HasDesktop) (sheet = new Black { Owner = holder }).Under(on.At);
     }
 
     public void Beside(Game game) {
@@ -279,6 +288,8 @@ class Game {
     static readonly TimeSpan Waking = TimeSpan.FromSeconds(15), Loads = TimeSpan.FromMinutes(1);
     /// A launcher's own window is small, and so is the one some games have while they load. One that stays this long is shown.
     static readonly TimeSpan Small = TimeSpan.FromSeconds(8);
+    /// A game that opens in a window is given all of the TV this many seconds after that window came, and again should it take that back.
+    static readonly int[] Opens = { 2, 8, 20 };
     /// A window that comes before the game and stays this long waits for an answer.
     static readonly TimeSpan Waits = TimeSpan.FromSeconds(5);
     /// Steam itself takes 6 s and a game up to 15 s more. After this whatever came up since Play may be what holds it up.
@@ -293,6 +304,7 @@ class Game {
     readonly string command, start;
     /// Without a sound, and of these: halted, or one that may not be.
     bool still, quiet, goesOn;
+    int grown;
     TimeSpan began = Native.Awake(), small, asked, back, looked, woke;
     List<IntPtr> before = Native.Windows();
     /// `filled`: filled the TV, as it is to again when it took the size of the screen it stepped aside to (Satisfactory).
@@ -507,7 +519,10 @@ class Game {
         bool askew = there && !Fills && Covers(at, tv);
         var front = Native.GetForegroundWindow();
         if (anew || window != Window || !there || askew || Fills && !own.Contains(front)) {
-            if (window != Window) small = Native.Awake();
+            if (window != Window) {
+                small = Native.Awake();
+                grown = 0;
+            }
             Window = window;
             Front(window, tv);
             front = Native.GetForegroundWindow();
@@ -518,6 +533,11 @@ class Game {
         } else if (there && IsAside && window == filled && !Covers(at, tv)) Native.SetWindowPos(window, IntPtr.Zero, tv.X, tv.Y, tv.Width, tv.Height, 0x4014);
         string now = "the game is " + (there ? "on the TV, " : "on another screen, ") + (front == window ? "in front" : "behind " + Native.ProgramOf(front)) + ", " + at;
         if (now != seen) Log.Say(seen = now);
+        // One that answers nothing, as while a film runs before it, would take its place in the middle only after this.
+        if (there && front == window && IsInWindow && (Native.Awake() - small).TotalSeconds > Opens[grown] && Native.Answers(window)) {
+            grown++;
+            Grow(window, tv);
+        }
         bool isIt = Fills || there && !Native.IsAside(window) && Native.Awake() - small > Small;
         if (isIt && !WasThere) IsThere(Native.OwnerOf(window));
         if (WasThere && loaded != true && Native.Awake() - arrived < TimeSpan.FromMinutes(1)) SeeWhatItLoaded();
@@ -537,6 +557,19 @@ class Game {
         returns = false;
         smooth.GoOn();
         smooth.Look(tv);
+    }
+
+    /// All of the TV for a game that opened in a window, as on a console: its frame goes, and it becomes as large as the shape of its picture allows.
+    /// Most draw at the new size then, and what the others draw Windows spreads. On the side, for a game that loads answers late.
+    static void Grow(IntPtr window, Rectangle tv) {
+        var its = Native.Inside(window).Size;
+        if (its.Width < 320 || its.Height < 200) return;
+        double by = Math.Min((double)tv.Width / its.Width, (double)tv.Height / its.Height);
+        var size = new Size((int)Math.Round(its.Width * by), (int)Math.Round(its.Height * by));
+        if (Covers(new Rectangle(Point.Empty, size), tv)) size = tv.Size;
+        Log.Say("it opened in a window, " + its.Width + "x" + its.Height + ", and is given " + size.Width + "x" + size.Height);
+        var at = new Rectangle(tv.X + (tv.Width - size.Width) / 2, tv.Y + (tv.Height - size.Height) / 2, size.Width, size.Height);
+        ThreadPool.QueueUserWorkItem(delegate { Native.WithoutFrame(window, at); });
     }
 
     /// As large as the TV's screen, or nearly.
@@ -571,7 +604,9 @@ class Game {
     public void IsHeardAlone() { Sound.Only(Live().ConvertAll(one => one.Id)); }
 
     /// Nothing about it is still to come that a look a second brings sooner.
-    public bool Settled { get { return smooth == null || smooth.Settled; } }
+    public bool Settled { get { return (smooth == null || smooth.Settled) && !IsInWindow; } }
+    /// Whether it has yet to be given all of the TV.
+    bool IsInWindow { get { return grown < Opens.Length && Native.HasBar(Window) && LooksAtPads; } }
 
     /// Windows keeps such a window above all others.
     public bool HasScreen { get { return Native.IsOnTop(Window); } }

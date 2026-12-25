@@ -194,8 +194,8 @@ pub enum Client {
     Elsewhere,
 }
 
-/// Punktfunk's list of games as last read.
-type Library = Option<(Instant, Vec<punktfunk::Title>)>;
+/// Punktfunk's list of games as last read, when, and how many games had come or gone by jobs (`Games::moves`) by then.
+type Library = Option<(Instant, u64, Vec<punktfunk::Title>)>;
 
 pub struct Jobs<S: System> {
     system: Arc<S>,
@@ -231,9 +231,16 @@ impl<S: System> Jobs<S> {
     }
 
     fn shelf(&self) -> Result<Value, String> {
-        // Punktfunk not answering leaves what Steam says.
-        let entries = self.titles(&mut self.hold(), false).map(punktfunk::entries).unwrap_or_default();
-        to_value(&self.games.shelf(&*self.system, &entries))
+        loop {
+            let moves = self.games.moves();
+            // Punktfunk not answering leaves what Steam says.
+            let entries = self.titles(&mut self.hold(), false).map(punktfunk::entries).unwrap_or_default();
+            let shelf = self.games.shelf(&*self.system, &entries);
+            // With a job that ended meanwhile this shelf would have neither the job nor the game.
+            if self.games.moves() == moves {
+                return to_value(&shelf);
+            }
+        }
     }
 
     fn update_run(&self) -> update::Run {
@@ -335,10 +342,11 @@ impl<S: System> Jobs<S> {
     }
 
     fn titles<'a>(&self, kept: &'a mut Library, fresh: bool) -> Result<&'a [punktfunk::Title], String> {
-        if fresh || kept.as_ref().is_none_or(|(at, _)| at.elapsed() > LIBRARY_KEPT) {
-            *kept = Some((Instant::now(), punktfunk::library(&*self.system)?));
+        let moves = self.games.moves();
+        if fresh || kept.as_ref().is_none_or(|(at, then, _)| at.elapsed() > LIBRARY_KEPT || *then != moves) {
+            *kept = Some((Instant::now(), moves, punktfunk::library(&*self.system)?));
         }
-        Ok(kept.as_ref().map_or(&[], |(_, t)| t))
+        Ok(kept.as_ref().map_or(&[], |(_, _, t)| t))
     }
 
     /// The switch is what is in the folder `frames`: set aside into `frames.off` it is off, and `play.exe`
