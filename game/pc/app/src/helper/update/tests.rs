@@ -23,6 +23,8 @@ pub struct Stage {
     pub steam: Mutex<Option<PathBuf>>,
     pub client: Mutex<crate::helper::Client>,
     pub started: Mutex<Vec<String>>,
+    /// What its program has written to the drives.
+    pub written: AtomicU64,
     /// The step that fails.
     broken: Mutex<Option<&'static str>>,
     /// The step at which somebody starts to play.

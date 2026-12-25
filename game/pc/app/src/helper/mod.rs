@@ -151,6 +151,8 @@ pub trait System: Send + Sync + 'static {
     fn steam(&self) -> Option<PathBuf>;
     /// Whether Steam runs, and in whose session.
     fn steam_client(&self) -> Client;
+    /// What the player's Steam has written to the drives since it was started, and all it has read, written and sent; in bytes.
+    fn steam_moved(&self) -> (u64, u64);
     /// The drive a folder is on, with its room.
     fn volume(&self, folder: &Path) -> Option<Drive>;
     /// Takes the one file `member` out of a zip into the folder `into`.
@@ -526,6 +528,10 @@ pub(crate) mod tests {
         }
         fn steam_client(&self) -> Client {
             *self.stage.client.lock().unwrap()
+        }
+        fn steam_moved(&self) -> (u64, u64) {
+            let written = self.stage.written.load(SeqCst);
+            (written, written)
         }
         /// What lies under a folder `D` is on a drive with more room than the rest.
         fn volume(&self, folder: &Path) -> Option<Drive> {

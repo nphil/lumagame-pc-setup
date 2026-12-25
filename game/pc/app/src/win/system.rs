@@ -13,7 +13,9 @@ use windows_sys::Win32::Storage::FileSystem::{GetDiskFreeSpaceExW, GetFileVersio
 use windows_sys::Win32::System::Diagnostics::ToolHelp::{CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW, TH32CS_SNAPPROCESS};
 use windows_sys::Win32::System::Power::{ES_CONTINUOUS, ES_SYSTEM_REQUIRED, SetThreadExecutionState};
 use windows_sys::Win32::System::RemoteDesktop::ProcessIdToSessionId;
-use windows_sys::Win32::System::Threading::{CREATE_NEW_PROCESS_GROUP, CREATE_NO_WINDOW};
+use windows_sys::Win32::System::Threading::{
+    CREATE_NEW_PROCESS_GROUP, CREATE_NO_WINDOW, GetProcessIoCounters, IO_COUNTERS, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION,
+};
 
 use super::player::{self, SignedIn};
 use super::{nvapi, sys};
@@ -74,6 +76,20 @@ fn processes<T>(mut pick: impl FnMut(&str, u32) -> Option<T>) -> Option<T> {
         }
         None
     }
+}
+
+/// The Steam in the player's session. One is enough, whatever others run.
+fn players_steam() -> Option<u32> {
+    let player = player::session_of(PLAYER)?;
+    processes(|name, id| {
+        if !name.eq_ignore_ascii_case("steam.exe") {
+            return None;
+        }
+        let mut session = 0;
+        // SAFETY: the number is written only when the call succeeds.
+        let known = unsafe { ProcessIdToSessionId(id, &mut session) } != 0;
+        (known && session == player).then_some(id)
+    })
 }
 
 impl System for WinSystem {
@@ -153,19 +169,27 @@ impl System for WinSystem {
     }
 
     fn steam_client(&self) -> Client {
-        let player = player::session_of(PLAYER);
-        processes(|name, id| {
-            if !name.eq_ignore_ascii_case("steam.exe") {
-                return None;
+        if players_steam().is_some() {
+            return Client::Open;
+        }
+        processes(|name, _| name.eq_ignore_ascii_case("steam.exe").then_some(Client::Elsewhere)).unwrap_or_default()
+    }
+
+    fn steam_moved(&self) -> (u64, u64) {
+        let Some(id) = players_steam() else { return (0, 0) };
+        // SAFETY: the handle is closed by `Handle`; the counters are numbers, and read only when the call succeeds.
+        unsafe {
+            let steam = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, id);
+            if steam.is_null() {
+                return (0, 0);
             }
-            let mut session = 0;
-            // SAFETY: the number is written only when the call succeeds.
-            let known = unsafe { ProcessIdToSessionId(id, &mut session) } != 0;
-            // One of the player's is enough, whatever others run.
-            (known && Some(session) == player).then_some(Client::Open)
-        })
-        .or_else(|| processes(|name, _| name.eq_ignore_ascii_case("steam.exe").then_some(Client::Elsewhere)))
-        .unwrap_or_default()
+            let steam = sys::Handle(steam);
+            let mut moved: IO_COUNTERS = std::mem::zeroed();
+            if GetProcessIoCounters(steam.0, &mut moved) == 0 {
+                return (0, 0);
+            }
+            (moved.WriteTransferCount, moved.ReadTransferCount + moved.WriteTransferCount + moved.OtherTransferCount)
+        }
     }
 
     fn volume(&self, folder: &Path) -> Option<Drive> {

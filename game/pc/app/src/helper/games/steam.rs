@@ -3,7 +3,7 @@
 //! writes or removes does so with the player's rights.
 
 use std::fs;
-use std::io::{self, Read};
+use std::io::{self, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 
 use super::{appinfo, vdf};
@@ -12,21 +12,16 @@ use super::{appinfo, vdf};
 pub const NEEDS_UPDATE: u32 = 2;
 pub const INSTALLED: u32 = 4;
 pub const PLAYED: u32 = 64;
-pub const UPDATING: u32 = 256;
 pub const PAUSED: u32 = 512;
+/// Steam has begun an update or an install. It stays so until that is over, also while it is paused.
 pub const STARTED: u32 = 1024;
-pub const VALIDATING: u32 = 131_072;
-pub const DOWNLOADING: u32 = 1_048_576;
-pub const PREALLOCATING: u32 = 524_288;
-pub const STAGING: u32 = 2_097_152;
-pub const COMMITTING: u32 = 4_194_304;
-/// Steam is working on the game's files at this moment.
-pub const WORKING: u32 = UPDATING | VALIDATING | PREALLOCATING | DOWNLOADING | STAGING | COMMITTING;
 
 /// Steam's own parts, which have manifests and are no games.
 const TOOLS: [u32; 1] = [228_980];
 const FILE: u64 = 1 << 20;
 const MANIFESTS: usize = 4000;
+/// Of Steam's log, this much of its end is read.
+const LOG: u64 = 1 << 20;
 
 /// The libraries `libraryfolders.vdf` names, Steam's own folder among them.
 pub fn libraries(steam: &Path) -> Vec<PathBuf> {
@@ -66,7 +61,6 @@ pub struct Manifest {
     pub target: u64,
     pub to_fetch: u64,
     pub fetched: u64,
-    pub staged: u64,
     /// Unix seconds.
     pub updated: u64,
     /// Its owner has it updated only when it is started.
@@ -84,8 +78,110 @@ impl Manifest {
 
     /// Something is left for Steam to do with it.
     pub fn pending(&self) -> bool {
-        self.flags & (NEEDS_UPDATE | STARTED | PAUSED | WORKING) != 0
+        self.flags & (NEEDS_UPDATE | STARTED | PAUSED) != 0
     }
+
+    /// Steam is at it, or it is the next one.
+    pub fn under_way(&self) -> bool {
+        self.flags & STARTED != 0 && self.flags & PAUSED == 0
+    }
+}
+
+/// What Steam is at with a game, by the log it writes of its work. The manifest is written as that begins and when it is over, and stands still in
+/// between: a check of 176 s never showed in it, and a download of 28 GB was at 0 all the while (2026-12-24).
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Told {
+    pub step: Step,
+    pub sizes: Option<Sizes>,
+    /// It is over, well or with Steam's own word for why not.
+    pub over: Option<Result<(), String>>,
+}
+
+/// In bytes, as Steam planned it when it began.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Sizes {
+    pub to_fetch: u64,
+    /// What it writes to the drive for that, and what of it was there already.
+    pub to_store: u64,
+    pub stored: u64,
+}
+
+impl Sizes {
+    /// `download 0/28553493712, store 0/0, reuse 0/3910595596, delta 0/1338801810, stage 0/33661337574`
+    fn of(text: &str) -> Option<Sizes> {
+        let part = |name: &str| {
+            let (had, all) = text.split(',').find_map(|part| part.trim().strip_prefix(name))?.trim().split_once('/')?;
+            Some((had.parse::<u64>().ok()?, all.parse::<u64>().ok()?))
+        };
+        let ((_, to_fetch), (stored, to_store)) = (part("download ")?, part("stage ")?);
+        (to_fetch > 0 && to_store > 0).then_some(Sizes { to_fetch, to_store, stored })
+    }
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub enum Step {
+    #[default]
+    Waiting,
+    Checking,
+    Fetching,
+    Storing,
+    Paused,
+}
+
+fn log(steam: &Path, from: u64) -> Option<(u64, Vec<u8>)> {
+    let mut file = fs::File::open(steam.join("logs").join("content_log.txt")).ok()?;
+    let length = file.metadata().ok()?.len();
+    // One that is shorter than it was has been begun anew.
+    let from = if from > length { 0 } else { from }.max(length.saturating_sub(LOG));
+    file.seek(SeekFrom::Start(from)).ok()?;
+    let mut text = Vec::new();
+    file.take(LOG).read_to_end(&mut text).ok()?;
+    Some((from, text))
+}
+
+/// Where in the log the work on a game begins that is not over yet, or the next one will.
+pub fn since(steam: &Path, app: u32) -> u64 {
+    let Some((mut at, text)) = log(steam, 0) else { return 0 };
+    let over = format!("AppID {app} scheduler finished : removed");
+    let mut since = at;
+    for line in text.split_inclusive(|&b| b == b'\n') {
+        at += line.len() as u64;
+        if String::from_utf8_lossy(line).contains(&over) {
+            since = at;
+        }
+    }
+    since
+}
+
+/// What the log says of a game from there on.
+pub fn told(steam: &Path, app: u32, since: u64) -> Told {
+    let mut told = Told::default();
+    let Some((_, text)) = log(steam, since) else { return told };
+    let its = format!("AppID {app} ");
+    for line in String::from_utf8_lossy(&text).lines() {
+        if line.contains("] Client version: ") {
+            told.step = Step::Waiting; // Steam was started anew
+        }
+        let Some((_, says)) = line.split_once(&its) else { continue };
+        if let Some(at) = says.strip_prefix("App update changed : ") {
+            told.step = match at {
+                _ if at.contains("Verifying") => Step::Checking,
+                _ if at.contains("Downloading") => Step::Fetching,
+                _ if at.contains("Staging") || at.contains("Committing") => Step::Storing,
+                _ => continue,
+            };
+        } else if let Some(sizes) = says.strip_prefix("update started : ") {
+            told.sizes = Sizes::of(sizes);
+        } else if let Some(end) = says.strip_prefix("scheduler finished : ") {
+            if end.starts_with("removed") {
+                let result = end.split_once("(result ").and_then(|(_, rest)| rest.split_once(',')).map_or("", |(result, _)| result);
+                told.over = Some(if result == "No Error" { Ok(()) } else { Err(result.chars().filter(|c| c.is_ascii_alphanumeric() || *c == ' ').take(60).collect()) });
+            } else {
+                told.step = Step::Paused;
+            }
+        }
+    }
+    told
 }
 
 fn file_of(library: &Path, app: u32) -> PathBuf {
@@ -106,7 +202,6 @@ pub fn manifest(library: &Path, app: u32) -> Option<Manifest> {
         target: number("TargetBuildID"),
         to_fetch: number("BytesToDownload"),
         fetched: number("BytesDownloaded"),
-        staged: number("BytesStaged"),
         updated: number("LastUpdated"),
         at_launch_only: number("AutoUpdateBehavior") == 1,
     })
@@ -213,6 +308,39 @@ mod tests {
         fs::create_dir_all(apps.join("common")).unwrap();
         let folder = folder.replace('\\', "\\\\");
         fs::write(file_of(dir, app), format!("\"AppState\"\n{{\n\"appid\" \"{app}\"\n\"StateFlags\" \"4\"\n\"installdir\" \"{folder}\"\n}}\n")).unwrap();
+    }
+
+    #[test]
+    fn the_log_says_what_steam_is_at() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("logs").join("content_log.txt");
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        assert_eq!((since(dir.path(), 5), told(dir.path(), 5, 0)), (0, Told::default()), "there is none yet");
+        let mut text = String::new();
+        let mut say = |lines: &[&str]| {
+            text += &lines.iter().map(|line| format!("[2026-12-24 19:29:42] {line}\r\n")).collect::<String>();
+            fs::write(&path, &text).unwrap();
+            text.len() as u64
+        };
+        let before = say(&["AppID 5 App update changed : Running Update,Downloading,Staging,", "AppID 5 scheduler finished : removed from schedule (result No Error, state 0xc) "]);
+        assert_eq!(told(dir.path(), 5, 0).over, Some(Ok(())));
+        assert_eq!(since(dir.path(), 5), before);
+        say(&[
+            "AppID 5 App update changed : Running Update,",
+            "AppID 5 update started : download 0/28553493712, store 0/0, reuse 0/3910595596, delta 0/1338801810, stage 0/33661337574 ",
+            "AppID 5 App update changed : Running Update,Downloading,Staging,",
+            "Current download rate: 902.808 Mbps",
+            "AppID 55 App update changed : Running Update,Committing,",
+        ]);
+        let sizes = Some(Sizes { to_fetch: 28_553_493_712, to_store: 33_661_337_574, stored: 0 });
+        assert_eq!(told(dir.path(), 5, before), Told { step: Step::Fetching, sizes, over: None });
+        say(&["AppID 5 App update changed : Running Update,Staging,"]);
+        assert_eq!(told(dir.path(), 5, before).step, Step::Storing);
+        say(&["AppID 5 scheduler finished : staying in schedule (result Suspended, state 0x40a) "]);
+        assert_eq!(told(dir.path(), 5, before).step, Step::Paused);
+        say(&["AppID 5 App update changed : Running Update,Verifying Installed,", "Client version: 1797911173"]);
+        assert_eq!(told(dir.path(), 5, before).step, Step::Waiting, "Steam was started anew");
+        assert_eq!(told(dir.path(), 5, 1 << 40).over, Some(Ok(())), "a log that was begun anew is read from its start");
     }
 
     #[test]
