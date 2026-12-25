@@ -141,6 +141,12 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(|e| e.into_inner())
 }
 
+/// The version Undo would bring back: the one an update put aside, while that update's is still in use. The PC's setup puts in newer ones too.
+fn before(updates: &Updates, part: &Part) -> Option<String> {
+    let kept = updates.kept.get(&part.id)?;
+    versions::same(part.installed.as_deref()?, &kept.instead_of).then(|| kept.version.clone())
+}
+
 /// The kept value while it is young enough, else a new one; the old one stands when there is no new one.
 fn cached<T: Clone>(cache: &Cache<T>, young: Duration, make: impl FnOnce() -> Result<T, String>) -> Result<T, String> {
     let mut kept = lock(cache);
@@ -419,7 +425,7 @@ impl App {
         drop(known);
         let updates = lock(&self.updates);
         for part in &mut parts {
-            if updates.kept.contains_key(&part.id) {
+            if before(&updates, part).is_some() {
                 part.can.push("undo".into());
             }
             part.progress = updates.running.as_ref().filter(|r| r.part == part.id).map(|r| r.progress.clone());
@@ -567,7 +573,7 @@ impl App {
         let newer = part.state == "update";
         let offers = |what: &str| part.can.iter().any(|c| c == what) && (what != "update" || newer);
         kept.version = part.installed.clone();
-        kept.before = updates.kept.get("longshot").cloned();
+        kept.before = before(&updates, part);
         kept.failed = part.failed.clone();
         kept.newer = newer.then(|| Newer { version: part.newest.clone(), bytes: None });
         kept.job = updates.running.as_ref().filter(|r| r.part == "longshot").map(|r| Doing {
@@ -619,7 +625,7 @@ impl App {
                 what: part.what.clone(),
                 version: if part.state == "off" { Some("Off".into()) } else { part.installed.clone() },
                 newer,
-                before: updates.kept.get(&part.id).cloned(),
+                before: before(&updates, part),
                 minutes: part.minutes,
                 can,
                 job,

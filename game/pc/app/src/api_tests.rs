@@ -284,7 +284,8 @@ impl Helper for ToolsHelper {
             Job::ShaderStore { on: None } => Ok(json!({ "on": false })),
             Job::Updates {} => {
                 let running = asked.last().map(|_| json!({ "part": "frames", "progress": { "step": "Downloading", "percent": 41 }, "undo": false }));
-                Ok(json!({ "running": running, "failed": {}, "finished": [], "kept": { "frames": "1.7.0" } }))
+                let kept = json!({ "frames": { "version": "1.7.0", "instead_of": "1.8.0" }, "lumagame": { "version": "0.0.1", "instead_of": "0.0.2" } });
+                Ok(json!({ "running": running, "failed": {}, "finished": [], "kept": kept }))
             }
             Job::Update { part, version, by } => {
                 asked.push(format!("update {part} {version} for {by}"));
@@ -325,6 +326,8 @@ fn the_tv_is_told_the_tools_and_puts_in_or_takes_back_what_they_offer() {
     assert_eq!(tools[0]["can"], json!(["update", "undo"]));
     assert_eq!(tool("tool:driver")["can"], json!([]), "nothing newer: nothing to put in");
     assert_eq!(tool("tool:shader-store")["version"], "Off");
+    let own = tool("tool:lumagame");
+    assert!(own["before"].is_null() && own["can"] == json!([]), "the setup has put in another one since: {own}");
 
     let read_only = token(&bed, &[Scope::Read]);
     let update = "/api/v1/shelf/tool%3Aframes/update";
