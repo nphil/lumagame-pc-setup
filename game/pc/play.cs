@@ -1034,9 +1034,11 @@ class Running {
 
 /// What Punktfunk says of its stream to every account of the PC, for its icon beside the clock.
 static class Host {
+    /// Left to itself such a program speaks what Punktfunk no longer does, and hears nothing.
+    static Host() { ServicePointManager.SecurityProtocol = SecurityProtocolType.Tls12; }
+
     /// Asks again after as many milliseconds as `every` says then; nothing is worth asking at 0.
     public static void Listen(Func<int> every, Action<bool> tell) {
-        ServicePointManager.SecurityProtocol = SecurityProtocolType.Tls12;   // left to itself such a program speaks what Punktfunk no longer does
         new Thread(delegate() {
             try {
                 for (;;) {

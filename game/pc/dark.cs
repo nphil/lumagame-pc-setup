@@ -28,7 +28,7 @@ class Darkness {
     List<Lamp> lamps;
     volatile bool playing, hold, again = true, dark, pending;
     long touched = DateTime.UtcNow.Ticks, tried;
-    bool streams;
+    bool streams, deaf;
 
     public Darkness() {
         new Thread(Watch) { IsBackground = true, Priority = ThreadPriority.BelowNormal }.Start();
@@ -86,6 +86,7 @@ class Darkness {
             if (due) {
                 bool? said = Host.Streams();
                 if (said.HasValue) streams = said.Value;   // no answer for a moment changes nothing
+                if (said.HasValue == deaf) Log.Say((deaf = !deaf) ? "Punktfunk does not say whether it streams" : "Punktfunk says again whether it streams");
                 due = streams;
             }
             lock (hands) {
