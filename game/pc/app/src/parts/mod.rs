@@ -2,6 +2,7 @@
 //! where its newest version is announced and how it is switched; a new kind of thing is a new module and a
 //! line in `ALL`.
 
+mod dark;
 mod driver;
 mod firmware;
 mod frames;
@@ -30,6 +31,7 @@ pub struct Facts {
     pub stream: Option<String>,
     pub frames: Option<Frames>,
     pub shader_store: Option<bool>,
+    pub dark_desk: Option<bool>,
     /// The game started by Longshot and Longshot's version.
     pub longshot: Option<(String, String)>,
     /// Lossless Scaling's, when it makes games smooth.
@@ -90,13 +92,14 @@ pub trait Module: Sync {
     }
 }
 
-pub static ALL: [&dyn Module; 8] = [
+pub static ALL: [&dyn Module; 9] = [
     &longshot::Longshot,
     &scaling::LosslessScaling,
     &frames::FrameGeneration,
     &driver::Driver,
     &stream::Streaming,
     &shaders::ShaderStore,
+    &dark::DarkDesk,
     &this::ThisApp,
     &firmware::CardFirmware,
 ];
@@ -167,6 +170,7 @@ mod tests {
             stream: Some("0.49.0".into()),
             frames: Some(Frames { on: false, installed: Some("1.8.1".into()) }),
             shader_store: Some(false),
+            dark_desk: Some(true),
             longshot: Some(("custom:z".into(), "4.3.0".into())),
             scaling: Some("3.3.0".into()),
             firmware: None,
@@ -189,6 +193,7 @@ mod tests {
                 ("driver", "ok", String::new()),
                 ("stream", "ok", String::new()),
                 ("shader-store", "off", "on".into()),
+                ("dark-desk", "ok", "off".into()),
                 ("lumagame", "ok", "update".into()),
             ]
         );

@@ -87,6 +87,7 @@ pub fn log(line: &str) {
 pub enum Undo {
     ShaderStore { on: bool },
     Frames { on: bool },
+    DarkDesk { on: bool },
     /// The helper puts the version before back.
     Update { part: String },
 }

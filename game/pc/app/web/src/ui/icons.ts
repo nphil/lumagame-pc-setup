@@ -67,5 +67,5 @@ export const ICONS = {
 export type IconName = keyof typeof ICONS;
 
 /** One glyph per part, the same wherever the part shows. */
-const PART_ICONS: Record<string, IconName> = { stream: 'tv', frames: 'sparkles', scaling: 'zap', lumagame: 'gamepad', 'shader-store': 'memory', driver: 'cpu', firmware: 'layers', game: 'gamepad' };
+const PART_ICONS: Record<string, IconName> = { stream: 'tv', frames: 'sparkles', scaling: 'zap', lumagame: 'gamepad', 'shader-store': 'memory', 'dark-desk': 'moon', driver: 'cpu', firmware: 'layers', game: 'gamepad' };
 export const partIcon = (id: string, kind: string): IconName => PART_ICONS[id] ?? PART_ICONS[kind] ?? 'wrench';

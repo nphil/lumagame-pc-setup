@@ -252,6 +252,33 @@ foreach ($wide in 1280, 1920, 2560, 3200) {
     $is = (Steps $spread)[0]
     Must "one of $wide points that is spread over 3840 is known as that ($is)" ($is -ge 16)
 }
+Write-Host '== dark desk: what goes to the desk, and when'
+# The parts that need no device (dark.cs, darkdevices.cs).
+$desk = [Reflection.Assembly]::LoadFile('C:\ProgramData\LumaGame\play.exe')
+function Of-Desk($type, $name, $values) { , $desk.GetType($type).GetMethod($name, [Reflection.BindingFlags]'Public,NonPublic,Static').Invoke($null, [object[]]$values) }
+$report = Of-Desk Razer Packet @([byte]0x3F, [byte]0x0F, [byte]0x04, [byte[]](0, 0x1A, 255))
+Must 'a report to a Razer device has openrazer''s layout and checksum' ($report.Length -eq 91 -and "$($report[0..9])" -eq '0 0 63 0 0 0 3 15 4 0' -and $report[10] -eq 0x1A -and $report[11] -eq 255 -and $report[89] -eq 0xED -and $report[90] -eq 0)
+$board = [byte[]](, 0xFF * 185); $board[0] = 0x52
+$out = Of-Desk Board Dark @(, $board)
+Must 'the board gets no effect and no brightness in any zone, saves nothing, and keeps the rest' ($out[1] -eq 0 -and $out[5] -eq 0x83 -and $out[53] -eq 0 -and $out[57] -eq 0xFF -and $out[174] -eq 0 -and $out[178] -eq 0x83 -and $out[184] -eq 0 -and
+    @(0..184 | Where-Object { $out[$_] -ne $board[$_] }).Count -eq 36)
+$light = [byte[]](, 0x64 * 6476); [BitConverter]::GetBytes(2).CopyTo($light, 8)
+foreach ($zone in @(76, 1, 0), @(276, 4, 1)) { [BitConverter]::GetBytes($zone[1]).CopyTo($light, $zone[0]); [BitConverter]::GetBytes($zone[2]).CopyTo($light, $zone[0] + 4) }
+$out = Of-Desk Card Dark @(, $light)
+Must 'the card''s zones lose their brightness, both of one that swings, and nothing else' ("$(0..6475 | Where-Object { $out[$_] -ne $light[$_] })" -eq '87 284 285')
+$report = Of-Desk Keyboard Packet @(33, [byte[]](7, 3, 1, 0))
+Must 'a VIA command stands behind the report''s number' ($report.Length -eq 33 -and "$($report[0..4])" -eq '0 7 3 1 0')
+Must 'a monitor stands by where it may, and is else only turned down' ((Of-Desk DeskMonitor Plan @($true, 70)) -eq 'power 70' -and (Of-Desk DeskMonitor Plan @($true, -1)) -eq 'power' -and
+    (Of-Desk DeskMonitor Plan @($false, 70)) -eq 'brightness 70' -and $null -eq (Of-Desk DeskMonitor Plan @($false, 0)))
+function Due($on, $playing, $seconds, $streams) { Of-Desk Darkness Due @($on, $playing, [TimeSpan]::FromSeconds($seconds), $streams) }
+Must 'dark only while the TV plays, streamed to, after a minute without a hand at the desk' ((Due $true $true 60 $true) -and -not (Due $false $true 60 $true) -and -not (Due $true $false 60 $true) -and -not (Due $true $true 59 $true) -and -not (Due $true $true 60 $false))
+$notes = [Collections.Generic.Dictionary[string, string]]::new()
+$notes['monitor \\?\DISPLAY#GSM5BD3#5&1&0#{e6f07b5f}'] = 'power 70'; $notes['mouse'] = '255 300'
+$read = Of-Desk Notes Parse @((Of-Desk Notes Said @($notes)) + 'board')   # the last line cut off
+Must 'what was changed is read back as it was noted' ($read.Count -eq 2 -and "$($notes.Keys | Where-Object { $read[$_] -ne $notes[$_] })" -eq '')
+Must 'a resting stick is no hand, one moved is; the hat only jumps' (-not (Of-Desk DeskPads Moved @([uint16]0x30, [uint32]128, [uint32]150, [uint32]255)) -and (Of-Desk DeskPads Moved @([uint16]0x30, [uint32]128, [uint32]200, [uint32]255)) -and
+    (Of-Desk DeskPads Moved @([uint16]0x39, [uint32]8, [uint32]2, [uint32]15)) -and -not (Of-Desk DeskPads Moved @([uint16]0x39, [uint32]8, [uint32]8, [uint32]15)))
+
 function Seen { (& curl.exe -sSk -H "Authorization: Bearer $token" $at/profiles | ConvertFrom-Json) | ForEach-Object { $_ } | Where-Object display_name -eq 'Game' }
 # The states LumaGame reads (`account` in game/engines/punktfunk/src/library.rs).
 Must 'Punktfunk waits for the account to sign in' ((Seen).seat.state -eq 'unavailable' -and (Seen).seat.detail_id -eq 'seatline_sign_in_once')

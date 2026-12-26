@@ -399,7 +399,7 @@ impl App {
             let stream: StreamState = self.ask(Job::StreamStatus {}).unwrap_or_default();
             let library = self.library(Duration::from_secs(60)).unwrap_or_default();
             #[derive(Deserialize)]
-            struct Shader {
+            struct Switched {
                 on: bool,
             }
             Ok(Facts {
@@ -408,7 +408,8 @@ impl App {
                 firmware: self.machine.firmware(),
                 stream: stream.version,
                 frames: self.ask::<Frames>(Job::Frames { on: None }).ok(),
-                shader_store: self.ask::<Shader>(Job::ShaderStore { on: None }).ok().map(|s| s.on),
+                shader_store: self.ask::<Switched>(Job::ShaderStore { on: None }).ok().map(|s| s.on),
+                dark_desk: self.ask::<Switched>(Job::DarkDesk { on: None }).ok().map(|s| s.on),
                 longshot: library.iter().find_map(|g| Some((g.id.clone(), g.longshot.clone()?))),
                 scaling: library.iter().find_map(|g| g.scaling.clone()),
             })
@@ -693,6 +694,7 @@ impl App {
         let (job, forward) = match &back {
             Undo::ShaderStore { on } => (Job::ShaderStore { on: Some(*on) }, Undo::ShaderStore { on: !on }),
             Undo::Frames { on } => (Job::Frames { on: Some(*on) }, Undo::Frames { on: !on }),
+            Undo::DarkDesk { on } => (Job::DarkDesk { on: Some(*on) }, Undo::DarkDesk { on: !on }),
             // The helper goes on with it, and it is noted once it is done.
             Undo::Update { part } => return self.update(by, part, None),
         };
