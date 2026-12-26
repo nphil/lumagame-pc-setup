@@ -500,7 +500,7 @@ static class Sound {
 
     /// Nothing else is heard: all that plays in this account is in the TV's stream, such as the tune Windows has for a thing on the USB that comes
     /// and goes, which counts as program 0. Windows remembers it for each program and loudspeaker, so [`All`] has to follow. Whoever listens there
-    /// for the TV has a volume too, and hears nothing at all with it off (2026-12-24 and 25: no PC game had sound on the TV).
+    /// for the TV has a volume too, and hears nothing with it off (2026-12-24 and 25: the TV had hardly any sound from PC games).
     public static void Only(List<int> programs) {
         var listens = Process.GetProcessesByName("punktfunk-host").Select(one => one.Id).ToList();
         Set(id => !programs.Contains(id) && !listens.Contains(id));

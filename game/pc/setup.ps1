@@ -682,7 +682,7 @@ if ($exe) {
     # more to bring an account to the screen, once or twice in every start after a sleep; a start that finds it there needs none.
     $program = "$resting\rest.exe"
     $beside = "$resting\play.exe"   # a copy, which stands beside a game
-    $sources = 'rest.cs', 'play.cs', 'frames.cs', 'fit.cs', 'smooth.cs', 'pad.cs', 'light.cs', 'aside.cs', 'native.cs'
+    $sources = 'rest.cs', 'play.cs', 'frames.cs', 'fit.cs', 'smooth.cs', 'pad.cs', 'light.cs', 'aside.cs', 'dark.cs', 'darkdevices.cs', 'native.cs'
     $tvScreen = 'Punktfunk', '2'   # how the display adapter is called that it makes for the TV, and how many times as fast as the stream it runs that screen
     $sources | ForEach-Object { Fetch $_ "$env:TEMP\$_" }
     $its = "$env:COMPUTERNAME\$Name"

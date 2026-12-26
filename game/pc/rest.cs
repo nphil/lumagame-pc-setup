@@ -1,8 +1,9 @@
 // What the account games run in shows while nobody uses the PC: black screens. A start from the TV then finds the account in front, with no
 // change of it, which costs 12 s or more; a key or a move of the mouse at the desk brings Windows' sign-in screen. The PC falls
-// asleep when it always did. setup.ps1 compiles this, play.cs, frames.cs, pad.cs, light.cs, aside.cs and native.cs with the C# 5 compiler every
-// Windows has and registers its uses:
-//   rest.exe             in that account, from its sign-in on; as its shell too, instead of Windows' desktop (light.cs)
+// asleep when it always did. setup.ps1 compiles this, play.cs, frames.cs, pad.cs, light.cs, aside.cs, dark.cs, darkdevices.cs and native.cs with
+// the C# 5 compiler every Windows has and registers its uses:
+//   rest.exe             in that account, from its sign-in on; as its shell too, instead of Windows' desktop (light.cs); while the TV plays
+//                        and nobody is at the desk, the desk goes dark (dark.cs)
 //   rest.exe aside NAME  as the system: the other accounts stand back while the TV plays (aside.cs)
 //   play.exe play GAME   in that account, as what the streaming program starts for a game: punktfunk/*/package.json, `exec`
 //   play.exe beside GAME the same for a game that is open and has nobody beside it any more
@@ -32,7 +33,7 @@ static class Program {
         if (args.Length == 2 && args[0] == "bring") { Accounts.Bring(args[1]); return; }
         if (args.Length == 2 && args[0] == "lock") { Accounts.Lock(args[1]); Accounts.StartsNothing(args[1]); return; }
         if (args.Length == 2 && args[0] == "aside") { Aside.Run(args[1]); return; }
-        if (args.Length == 1 && args[0] == "away") { Accounts.GiveWay(); return; }
+        if (args.Length > 0 && args[0] == "away") { Accounts.GiveWay(); return; }   // Punktfunk adds the name of a file with what happened
         if (args.Length > 1 && (args[0] == "play" || args[0] == "beside")) {
             Native.SetProcessDpiAwarenessContext(new IntPtr(-4));
             bool isNew = args[0] == "play";
@@ -91,6 +92,8 @@ class Rest : Form {
     readonly List<Black> blacks = new List<Black>();
     readonly System.Windows.Forms.Timer second = new System.Windows.Forms.Timer { Interval = 1000 };
     readonly byte[] input = new byte[64];
+    readonly DeskPads pads = new DeskPads();
+    Darkness darkness;
     Use use;
     DateTime deafUntil;
     DateTime? changed;
@@ -123,6 +126,7 @@ class Rest : Form {
         var devices = new[] { new Native.RawDevice(2, Handle), new Native.RawDevice(6, Handle) };   // mice, keyboards
         if (!Native.RegisterRawInputDevices(devices, 2, Marshal.SizeOf(typeof(Native.RawDevice)))) throw new Win32Exception();
         Native.WTSRegisterSessionNotification(Handle, 0);
+        darkness = new Darkness();
         if (shell) Light.HideMinimized();
         second.Tick += delegate {
             steps = 0;
@@ -147,13 +151,26 @@ class Rest : Form {
             case 0x00FF: Heard(m.LParam); break;                                                       // WM_INPUT
             case 0x007E: BeginInvoke(new Action(ScreensChanged)); break;                               // WM_DISPLAYCHANGE
             case 0x8000: Told((int)m.WParam, m.LParam); break;
-            case 0x0218: if ((int)m.WParam == 0x12 || (int)m.WParam == 7) Settle(); break;             // WM_POWERBROADCAST: awake again
+            case Darkness.Message: darkness.Light(); break;                                            // from `rest.exe away`
+            case 0x0016: if (m.WParam != IntPtr.Zero) darkness.Light(); break;                         // WM_ENDSESSION: Windows signs out
+            case 0x0218:                                                                               // WM_POWERBROADCAST
+                if ((int)m.WParam == 4) darkness.Light();                                              // going to sleep
+                if ((int)m.WParam == 0x12 || (int)m.WParam == 7) {                                     // awake again
+                    Settle();
+                    darkness.Resume();
+                }
+                break;
             case 0x02B1:                                                                               // WM_WTSSESSION_CHANGE
                 if ((int)m.WParam == 1) Become(TvIsThere() ? Use.Playing : Accounts.Brought() ? Use.Resting : Use.ByHand);
                 if ((int)m.WParam == 2) Become(Use.Away);
                 break;
         }
         base.WndProc(ref m);
+    }
+
+    protected override void OnFormClosed(FormClosedEventArgs e) {
+        darkness.Light();
+        base.OnFormClosed(e);
     }
 
     void Settle() {
@@ -173,6 +190,8 @@ class Rest : Form {
         }
         changed = DateTime.UtcNow;
         Settle();
+        DeskPads.Listen(Handle, next == Use.Playing);
+        darkness.Playing(next == Use.Playing);
         Cover();
     }
 
@@ -219,6 +238,7 @@ class Rest : Form {
     public static bool TvIsThere() { return Native.Screens().Exists(s => s.Tv); }
 
     void ScreensChanged() {
+        darkness.Changed();
         if (use == Use.Away) return;
         changed = DateTime.UtcNow;
         bool tv = TvIsThere();
@@ -256,14 +276,20 @@ class Rest : Form {
 
     void Heard(IntPtr message) {
         int size = input.Length;
-        if (Native.GetRawInputData(message, 0x10000003, input, ref size, 24) <= 0) return;
+        int read = Native.GetRawInputData(message, 0x10000003, input, ref size, 24);
+        if (read <= 0 || BitConverter.ToInt32(input, 0) == 2) {   // a controller: its reports are longer than the others'
+            if (pads.Touched(message)) darkness.Touched();
+            return;
+        }
         // No device: a program made it, as the streaming program does for the TV, and play.exe when a game starts.
         if (BitConverter.ToInt64(input, 8) == 0 && !rehearsal) return;
-        if (use != Use.Resting || DateTime.UtcNow < deafUntil) return;
+        if (DateTime.UtcNow < deafUntil) return;
         bool key = BitConverter.ToInt32(input, 0) == 1;
         bool pressed = key ? (BitConverter.ToUInt16(input, 26) & 1) == 0 : BitConverter.ToUInt16(input, 28) != 0;
         steps += pressed ? Steps : key ? 0 : Math.Abs(BitConverter.ToInt32(input, 36)) + Math.Abs(BitConverter.ToInt32(input, 40));
         if (steps < Steps) return;
+        darkness.Touched();
+        if (use != Use.Resting) return;
         // The sign-in screen. If Windows refuses, the account is left open rather than black.
         Become(Native.WTSDisconnectSession(IntPtr.Zero, -1, false) ? Use.Away : Use.ByHand);
     }
@@ -350,6 +376,7 @@ static class Accounts {
         int own = Process.GetCurrentProcess().SessionId;
         if (Native.FindWindowW(null, Rest.Title) == IntPtr.Zero || Native.WTSGetActiveConsoleSessionId() != own) return;
         if (Array.Exists(Process.GetProcessesByName("play"), one => one.SessionId == own)) return;   // the TV's game stands there
+        Darkness.Ask(Native.FindWindowW(null, Rest.Title));
         Native.WTSDisconnectSession(IntPtr.Zero, -1, false);
     }
 

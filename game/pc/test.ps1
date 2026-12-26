@@ -21,6 +21,8 @@ function Until($seconds, [scriptblock]$so) {
     for ($i = 0; $i -lt $seconds; $i++) { if (& $so) { return $true }; Start-Sleep 1 }
     $false
 }
+# Which screen counts as the TV's. The companion reads the file every so often, and Windows lets nobody write it in that moment.
+function Tv-Is($screen) { if (-not (Until 10 { try { Set-Content $tv $screen -ErrorAction Stop; $true } catch { $false } })) { throw "$tv cannot be written" } }
 function Session($of = 'Game') { (Get-Process explorer, rest -IncludeUserName -ErrorAction SilentlyContinue | Where-Object UserName -like "*\$of" | Select-Object -First 1).SessionId }
 # Of the account for games. Another program of the same name stands by for the other accounts, outside any of them.
 function Resting { @(Get-Process rest -ErrorAction SilentlyContinue | Where-Object SessionId -eq $game) }
@@ -250,6 +252,33 @@ foreach ($wide in 1280, 1920, 2560, 3200) {
     $is = (Steps $spread)[0]
     Must "one of $wide points that is spread over 3840 is known as that ($is)" ($is -ge 16)
 }
+Write-Host '== dark desk: what goes to the desk, and when'
+# The parts that need no device (dark.cs, darkdevices.cs).
+$desk = [Reflection.Assembly]::LoadFile('C:\ProgramData\LumaGame\play.exe')
+function Of-Desk($type, $name, $values) { , $desk.GetType($type).GetMethod($name, [Reflection.BindingFlags]'Public,NonPublic,Static').Invoke($null, [object[]]$values) }
+$report = Of-Desk Razer Packet @([byte]0x3F, [byte]0x0F, [byte]0x04, [byte[]](0, 0x1A, 255))
+Must 'a report to a Razer device has openrazer''s layout and checksum' ($report.Length -eq 91 -and "$($report[0..9])" -eq '0 0 63 0 0 0 3 15 4 0' -and $report[10] -eq 0x1A -and $report[11] -eq 255 -and $report[89] -eq 0xED -and $report[90] -eq 0)
+$board = [byte[]](, 0xFF * 185); $board[0] = 0x52
+$out = Of-Desk Board Dark @(, $board)
+Must 'the board gets no effect and no brightness in any zone, saves nothing, and keeps the rest' ($out[1] -eq 0 -and $out[5] -eq 0x83 -and $out[53] -eq 0 -and $out[57] -eq 0xFF -and $out[174] -eq 0 -and $out[178] -eq 0x83 -and $out[184] -eq 0 -and
+    @(0..184 | Where-Object { $out[$_] -ne $board[$_] }).Count -eq 36)
+$light = [byte[]](, 0x64 * 6476); [BitConverter]::GetBytes(2).CopyTo($light, 8)
+foreach ($zone in @(76, 1, 0), @(276, 4, 1)) { [BitConverter]::GetBytes($zone[1]).CopyTo($light, $zone[0]); [BitConverter]::GetBytes($zone[2]).CopyTo($light, $zone[0] + 4) }
+$out = Of-Desk Card Dark @(, $light)
+Must 'the card''s zones lose their brightness, both of one that swings, and nothing else' ("$(0..6475 | Where-Object { $out[$_] -ne $light[$_] })" -eq '87 284 285')
+$report = Of-Desk Keyboard Packet @(33, [byte[]](7, 3, 1, 0))
+Must 'a VIA command stands behind the report''s number' ($report.Length -eq 33 -and "$($report[0..4])" -eq '0 7 3 1 0')
+Must 'a monitor stands by where it may, and is else only turned down' ((Of-Desk DeskMonitor Plan @($true, 70)) -eq 'power 70' -and (Of-Desk DeskMonitor Plan @($true, -1)) -eq 'power' -and
+    (Of-Desk DeskMonitor Plan @($false, 70)) -eq 'brightness 70' -and $null -eq (Of-Desk DeskMonitor Plan @($false, 0)))
+function Due($on, $playing, $seconds, $streams) { Of-Desk Darkness Due @($on, $playing, [TimeSpan]::FromSeconds($seconds), $streams) }
+Must 'dark only while the TV plays, streamed to, after a minute without a hand at the desk' ((Due $true $true 60 $true) -and -not (Due $false $true 60 $true) -and -not (Due $true $false 60 $true) -and -not (Due $true $true 59 $true) -and -not (Due $true $true 60 $false))
+$notes = [Collections.Generic.Dictionary[string, string]]::new()
+$notes['monitor \\?\DISPLAY#GSM5BD3#5&1&0#{e6f07b5f}'] = 'power 70'; $notes['mouse'] = '255 300'
+$read = Of-Desk Notes Parse @((Of-Desk Notes Said @($notes)) + 'board')   # the last line cut off
+Must 'what was changed is read back as it was noted' ($read.Count -eq 2 -and "$($notes.Keys | Where-Object { $read[$_] -ne $notes[$_] })" -eq '')
+Must 'a resting stick is no hand, one moved is; the hat only jumps' (-not (Of-Desk DeskPads Moved @([uint16]0x30, [uint32]128, [uint32]150, [uint32]255)) -and (Of-Desk DeskPads Moved @([uint16]0x30, [uint32]128, [uint32]200, [uint32]255)) -and
+    (Of-Desk DeskPads Moved @([uint16]0x39, [uint32]8, [uint32]2, [uint32]15)) -and -not (Of-Desk DeskPads Moved @([uint16]0x39, [uint32]8, [uint32]8, [uint32]15)))
+
 function Seen { (& curl.exe -sSk -H "Authorization: Bearer $token" $at/profiles | ConvertFrom-Json) | ForEach-Object { $_ } | Where-Object display_name -eq 'Game' }
 # The states LumaGame reads (`account` in game/engines/punktfunk/src/library.rs).
 Must 'Punktfunk waits for the account to sign in' ((Seen).seat.state -eq 'unavailable' -and (Seen).seat.detail_id -eq 'seatline_sign_in_once')
@@ -528,7 +557,7 @@ Write-Host '== a device of the owner asks for the screen while the account rests
 Must 'Punktfunk is told what to run then' (@((& curl.exe -sSk -H "Authorization: Bearer $token" $at/hooks | ConvertFrom-Json).hooks | Where-Object run -like '*rest.exe" away').Count -eq 1)
 Rest-Anew
 Dark 'it rests'
-As-Game $rest 'away' 'away'
+As-Game $rest 'away C:\Users\Public\what-happened.json' 'away'   # as Punktfunk runs it
 Must 'the sign-in screen takes its place' (Until 20 { (Front) -ne $game })
 $gone = Get-Date
 Must 'and it is back two minutes later, as nobody signed in' (Until 200 { (Front) -eq $game })
@@ -600,7 +629,7 @@ $tv = "$env:ProgramData\LumaGame\tv-screen.txt"
 $usual = Get-Content $tv
 $card = (Get-CimInstance Win32_VideoController | Select-Object -First 1).Name
 Write-Host "the screen is of $card"
-Set-Content $tv $card
+Tv-Is $card
 # Windows' own library of that name stands in for the one the setup fetches for an RTX 20 or 30.
 $frames = "$env:ProgramData\LumaGame\frames"
 Copy-Item "$env:SystemRoot\System32\version.dll" "$frames\MFGUnlocker.dll"
@@ -646,7 +675,7 @@ Must 'the TV has left before its screen goes' (Until 10 { Noted 'the TV leaves' 
 if ($kind -eq 'single') { Must 'and the game stands still by then' (Until 10 { Still rehearsal }) }
 Streams 'true'
 Must 'it goes on when the TV looks again' (Until 10 { (Noted 'the TV looks again') -and -not (Still rehearsal) })
-Set-Content $tv $usual
+Tv-Is $usual
 Leave
 if ($kind -eq 'single') { Must 'it stands still once the account is off the screen' (Until 40 { Still rehearsal }) }
 else { Must 'it goes on without a sound, as one that is played with others' (Until 40 { Noted 'goes on without a sound' }) }
@@ -669,7 +698,7 @@ Must 'which Punktfunk notices' (Until 20 { (State) -in '', 'exited' })
 [IO.File]::WriteAllText($endpoint, $own)
 Set-Content C:\Users\Public\ask.txt ''
 Stop-Process -Name steam -Force
-Set-Content $tv $card
+Tv-Is $card
 Rest-Anew
 Ask launch
 Must 'what Steam asks first is on the TV' (Until 40 { Noted 'waits for an answer: steam, Steam Dialog' })
@@ -769,15 +798,15 @@ Start-Sleep 14
 Ask end
 Must 'and is gone with the game' (Until 40 { (Open rehearsal).Count -eq 0 -and (Open play).Count -eq 0 -and (Open LosslessScaling).Count -eq 0 })
 [IO.File]::WriteAllText($endpoint, $own)
-Set-Content $tv $usual
+Tv-Is $usual
 
 Write-Host '== what had the other account stand back ends while the TV plays'
-Set-Content $tv $card
+Tv-Is $card
 Rest-Anew
 Must 'the other account stands back' (Until 40 { Stands-Back })
 $aside = Get-CimInstance Win32_Process -Filter "Name='rest.exe'" | Where-Object CommandLine -like '* aside *'
 Stop-Process -Id $aside.ProcessId -Force
-Set-Content $tv $usual
+Tv-Is $usual
 Rest-Anew
 Must 'it is back within a minute or so, and puts back what it had changed' (Until 100 { As-Before })
 

@@ -1050,7 +1050,7 @@ static class Host {
     }
 
     /// Whether pictures go to somebody, from the first one on. Nothing when it does not say.
-    static bool? Streams() {
+    public static bool? Streams() {
         try {
             var asked = (HttpWebRequest)WebRequest.Create(Written("mgmt-endpoint") + "/api/v1/local/summary");
             asked.Headers["Authorization"] = "Bearer " + Written("tray-token");
