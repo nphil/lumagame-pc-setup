@@ -95,7 +95,8 @@ class Darkness {
         }
     }
 
-    /// The lights first, then the monitors, one after another; each is noted before it is changed.
+    /// The lights first, then the monitors, one after another; each is noted before it is changed. A monitor that gave no answer is asked
+    /// again at the end: the small one (MSR0418) is silent for seconds at a time.
     void Out() {
         hurry.Reset();
         var notes = Notes.Read(noted);
@@ -103,9 +104,10 @@ class Darkness {
         lamps = Lamp.All();
         dark = true;
         var said = new List<string>();
-        for (int i = lamps.Count - 1; i >= 0 && Alone(); i--) {
-            var lamp = lamps[i];
+        for (int i = 2 * lamps.Count - 1; i >= 0 && Alone(); i--) {
+            var lamp = lamps[i % lamps.Count];
             var monitor = lamp as DeskMonitor;
+            if (i < lamps.Count && (monitor == null || notes.ContainsKey(lamp.Id))) continue;
             if (monitor != null) monitor.ByBrightness = quiet.Contains(lamp.Id);
             Try(lamp, delegate {
                 string was;

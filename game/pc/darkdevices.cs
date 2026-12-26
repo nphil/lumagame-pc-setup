@@ -116,12 +116,12 @@ public class DeskMonitor : Lamp {
         string now = was;
         bool slept = false;
         With(delegate(IntPtr its) {
-            if (words[0] == "power" && SetVCPFeature(its, Power, Asleep)) {
+            if (words[0] == "power" && Set(its, Power, Asleep)) {
                 uint mode, max;
                 // Cut short, it counts as taken: what follows wakes it, which does no harm to one that never slept.
                 if (Wait(hurry, 2000) || !Get(its, Power, out mode, out max) || mode != Running) { slept = true; now = "power"; return; }
             }
-            if (words.Length > 1 && SetVCPFeature(its, Brightness, 0)) now = "brightness " + words[1];
+            if (words.Length > 1 && Set(its, Brightness, 0)) now = "brightness " + words[1];
         });
         if (slept && !With(delegate { })) ByBrightness = true;   // it dropped off the list: not again
         return now;
@@ -132,9 +132,9 @@ public class DeskMonitor : Lamp {
         bool done = false;
         With(delegate(IntPtr its) {
             // Always told to run: a monitor that says it never stood by (LG's GP850 takes the order and reads 1 throughout) may still have.
-            done = SetVCPFeature(its, Power, Running) || words[0] != "power";
+            done = Set(its, Power, Running) || words[0] != "power";
             uint brightness;
-            if (words.Length > 1 && uint.TryParse(words[1], out brightness)) done &= SetVCPFeature(its, Brightness, brightness);
+            if (words.Length > 1 && uint.TryParse(words[1], out brightness)) done &= Set(its, Brightness, brightness);
         });
         return done;
     }
@@ -145,7 +145,7 @@ public class DeskMonitor : Lamp {
         With(delegate(IntPtr its) {
             uint mode, max;
             awake = Get(its, Power, out mode, out max) && mode == Running;
-            if (!awake) awake = SetVCPFeature(its, Power, Running);
+            if (!awake) awake = Set(its, Power, Running);
         });
         return awake;
     }
@@ -192,7 +192,21 @@ public class DeskMonitor : Lamp {
         GC.KeepAlive(each);
     }
 
-    static bool Get(IntPtr its, byte code, out uint now, out uint max) { return GetVCPFeatureAndVCPFeatureReply(its, code, IntPtr.Zero, out now, out max); }
+    /// Now and then a monitor lets a question or an order go by (two of about thirty, 2026-12-26), so each is repeated, up to three times.
+    static bool Get(IntPtr its, byte code, out uint now, out uint max) {
+        for (int tries = 0; ; tries++) {
+            if (GetVCPFeatureAndVCPFeatureReply(its, code, IntPtr.Zero, out now, out max)) return true;
+            if (tries == 3) return false;
+            Thread.Sleep(120);
+        }
+    }
+    static bool Set(IntPtr its, byte code, uint value) {
+        for (int tries = 0; ; tries++) {
+            if (SetVCPFeature(its, code, value)) return true;
+            if (tries == 3) return false;
+            Thread.Sleep(120);
+        }
+    }
 
     [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
     struct Device {
