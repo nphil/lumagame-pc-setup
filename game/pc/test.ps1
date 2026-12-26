@@ -21,6 +21,8 @@ function Until($seconds, [scriptblock]$so) {
     for ($i = 0; $i -lt $seconds; $i++) { if (& $so) { return $true }; Start-Sleep 1 }
     $false
 }
+# Which screen counts as the TV's. The companion reads the file every so often, and Windows lets nobody write it in that moment.
+function Tv-Is($screen) { if (-not (Until 10 { try { Set-Content $tv $screen -ErrorAction Stop; $true } catch { $false } })) { throw "$tv cannot be written" } }
 function Session($of = 'Game') { (Get-Process explorer, rest -IncludeUserName -ErrorAction SilentlyContinue | Where-Object UserName -like "*\$of" | Select-Object -First 1).SessionId }
 # Of the account for games. Another program of the same name stands by for the other accounts, outside any of them.
 function Resting { @(Get-Process rest -ErrorAction SilentlyContinue | Where-Object SessionId -eq $game) }
@@ -600,7 +602,7 @@ $tv = "$env:ProgramData\LumaGame\tv-screen.txt"
 $usual = Get-Content $tv
 $card = (Get-CimInstance Win32_VideoController | Select-Object -First 1).Name
 Write-Host "the screen is of $card"
-Set-Content $tv $card
+Tv-Is $card
 # Windows' own library of that name stands in for the one the setup fetches for an RTX 20 or 30.
 $frames = "$env:ProgramData\LumaGame\frames"
 Copy-Item "$env:SystemRoot\System32\version.dll" "$frames\MFGUnlocker.dll"
@@ -646,7 +648,7 @@ Must 'the TV has left before its screen goes' (Until 10 { Noted 'the TV leaves' 
 if ($kind -eq 'single') { Must 'and the game stands still by then' (Until 10 { Still rehearsal }) }
 Streams 'true'
 Must 'it goes on when the TV looks again' (Until 10 { (Noted 'the TV looks again') -and -not (Still rehearsal) })
-Set-Content $tv $usual
+Tv-Is $usual
 Leave
 if ($kind -eq 'single') { Must 'it stands still once the account is off the screen' (Until 40 { Still rehearsal }) }
 else { Must 'it goes on without a sound, as one that is played with others' (Until 40 { Noted 'goes on without a sound' }) }
@@ -669,7 +671,7 @@ Must 'which Punktfunk notices' (Until 20 { (State) -in '', 'exited' })
 [IO.File]::WriteAllText($endpoint, $own)
 Set-Content C:\Users\Public\ask.txt ''
 Stop-Process -Name steam -Force
-Set-Content $tv $card
+Tv-Is $card
 Rest-Anew
 Ask launch
 Must 'what Steam asks first is on the TV' (Until 40 { Noted 'waits for an answer: steam, Steam Dialog' })
@@ -769,15 +771,15 @@ Start-Sleep 14
 Ask end
 Must 'and is gone with the game' (Until 40 { (Open rehearsal).Count -eq 0 -and (Open play).Count -eq 0 -and (Open LosslessScaling).Count -eq 0 })
 [IO.File]::WriteAllText($endpoint, $own)
-Set-Content $tv $usual
+Tv-Is $usual
 
 Write-Host '== what had the other account stand back ends while the TV plays'
-Set-Content $tv $card
+Tv-Is $card
 Rest-Anew
 Must 'the other account stands back' (Until 40 { Stands-Back })
 $aside = Get-CimInstance Win32_Process -Filter "Name='rest.exe'" | Where-Object CommandLine -like '* aside *'
 Stop-Process -Id $aside.ProcessId -Force
-Set-Content $tv $usual
+Tv-Is $usual
 Rest-Anew
 Must 'it is back within a minute or so, and puts back what it had changed' (Until 100 { As-Before })
 
