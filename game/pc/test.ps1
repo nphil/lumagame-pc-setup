@@ -528,7 +528,7 @@ Write-Host '== a device of the owner asks for the screen while the account rests
 Must 'Punktfunk is told what to run then' (@((& curl.exe -sSk -H "Authorization: Bearer $token" $at/hooks | ConvertFrom-Json).hooks | Where-Object run -like '*rest.exe" away').Count -eq 1)
 Rest-Anew
 Dark 'it rests'
-As-Game $rest 'away' 'away'
+As-Game $rest 'away C:\Users\Public\what-happened.json' 'away'   # as Punktfunk runs it
 Must 'the sign-in screen takes its place' (Until 20 { (Front) -ne $game })
 $gone = Get-Date
 Must 'and it is back two minutes later, as nobody signed in' (Until 200 { (Front) -eq $game })

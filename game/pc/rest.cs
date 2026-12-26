@@ -32,7 +32,7 @@ static class Program {
         if (args.Length == 2 && args[0] == "bring") { Accounts.Bring(args[1]); return; }
         if (args.Length == 2 && args[0] == "lock") { Accounts.Lock(args[1]); Accounts.StartsNothing(args[1]); return; }
         if (args.Length == 2 && args[0] == "aside") { Aside.Run(args[1]); return; }
-        if (args.Length == 1 && args[0] == "away") { Accounts.GiveWay(); return; }
+        if (args.Length > 0 && args[0] == "away") { Accounts.GiveWay(); return; }   // Punktfunk adds the name of a file with what happened
         if (args.Length > 1 && (args[0] == "play" || args[0] == "beside")) {
             Native.SetProcessDpiAwarenessContext(new IntPtr(-4));
             bool isNew = args[0] == "play";
