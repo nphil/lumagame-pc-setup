@@ -192,7 +192,7 @@ fn frames_are_updated_and_the_version_before_comes_back_with_undo() {
     assert_eq!(pc.library(), "version 1.9.0");
     let done = &status.finished[0];
     assert_eq!((done.from.as_str(), done.to.as_str(), done.by.as_str(), done.undo), ("1.8.1", "1.9.0", "Me", false));
-    assert_eq!(status.kept["frames"], "1.8.1");
+    assert_eq!(status.kept["frames"].version, "1.8.1");
     pc.jobs.work(&Job::UpdatesSeen { upto: done.n }).unwrap();
 
     let status = pc.run("frames", None);
@@ -283,7 +283,7 @@ fn longshot_is_built_beside_the_old_one_and_undo_sets_it_aside() {
     assert_eq!((note["version"].as_str(), note["program"].as_str()), (Some("v4.3.1"), Some("Longshot.exe")));
     let version: Value = serde_json::from_slice(&fs::read(new.join("version.json")).unwrap()).unwrap();
     assert_eq!(version, json!({ "id": "v4.3.1", "version": "4.3.1" }));
-    assert_eq!(status.kept["longshot"], "4.3.0");
+    assert_eq!(status.kept["longshot"].version, "4.3.0");
     // The saves are copied before either version plays what the other wrote, and stay as they are themselves.
     let save = pc.root.join(PROFILE).join(SAVE);
     let copy = |name: &str| fs::read_to_string(pc.root.join("longshot/save-backups").join(name).join("me/slot_00/progress.sav")).unwrap();
@@ -344,7 +344,7 @@ fn a_build_undo_set_aside_is_taken_back_without_a_download_or_a_build() {
     assert!(status.failed.is_empty(), "{:?}", status.failed);
     assert!(lock(&pc.stage.args).is_empty());
     assert!(versions.join("v4.3.1/Longshot.exe").is_file() && !versions.join(".v4.3.1").exists());
-    assert_eq!(status.kept["longshot"], "4.3.0");
+    assert_eq!(status.kept["longshot"].version, "4.3.0");
     let done = status.finished.last().unwrap();
     assert_eq!((done.from.as_str(), done.to.as_str(), done.undo), ("4.3.0", "4.3.1", false));
     pc.run("longshot", None);
@@ -409,7 +409,7 @@ fn this_program_is_replaced_by_a_copy_of_the_one_in_use_which_says_how_it_went()
         let status = pc.status();
         pc.idle();
         if word == "done" {
-            assert_eq!(status.kept["lumagame"], "0.1.5");
+            assert_eq!(status.kept["lumagame"].version, "0.1.5");
             assert_eq!(fs::read(pc.private().join("kept/lumagame/lumapc.exe")).unwrap(), b"the program in use");
             assert_eq!(status.finished[0].to, "0.1.9");
         } else {

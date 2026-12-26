@@ -266,6 +266,7 @@ pub fn app(root: &Path) -> std::io::Result<Arc<App>> {
         fs::create_dir_all(system.root.join(dir))?;
     }
     fs::write(system.root.join("LumaGame/frames/MFGUnlocker.dll"), "made up")?;
+    fs::write(system.root.join("LumaGame/dark.cs"), "made up")?;
     let state = root.join("pc");
     seed(&state)?;
     let helper_folder = system.private_folder();

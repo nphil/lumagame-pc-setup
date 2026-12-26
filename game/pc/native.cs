@@ -4,10 +4,12 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
 using System.IO;
+using System.Linq;
 using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.RegularExpressions;
+using Microsoft.Win32;
 
 static class Native {
     /// How the display adapter is called that the streaming program makes for the TV, by the first words of its name, and how many times as fast as the
@@ -199,6 +201,25 @@ static class Native {
         return (long)at.Width * at.Height;
     }
 
+    /// Where a program draws in its window, on the screen.
+    public static Rectangle Inside(IntPtr window) {
+        int[] size = new int[4], at = new int[2];
+        GetClientRect(window, size);
+        ClientToScreen(window, at);
+        return new Rectangle(at[0], at[1], size[2], size[3]);
+    }
+
+    /// Whether a window shows a title bar and is no box with a question. Some that fill the screen keep the bar among their properties and draw over it.
+    public static bool HasBar(IntPtr window) {
+        return (GetWindowLongW(window, -16) & 0xC00000) == 0xC00000 && Inside(window).Y - At(window).Y > 8 && KindOf(window) != "#32770";
+    }
+
+    /// Takes a window's bar and frame off and puts it there. Waits for the program the window is of.
+    public static void WithoutFrame(IntPtr window, Rectangle at) {
+        SetWindowLongW(window, -16, GetWindowLongW(window, -16) & ~0xC40000);
+        SetWindowPos(window, IntPtr.Zero, at.X, at.Y, at.Width, at.Height, 0x24);
+    }
+
     /// Starts a program as if Windows' desktop did, and says its number, 0 if it did not start. What this program starts itself passes for a part of
     /// it: the streaming program would show the TV the PC as soon as any of that has a window, and end all of it with this one.
     public static int Start(string program, string arguments) {
@@ -318,6 +339,9 @@ static class Native {
     [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr window, [Out] int[] at);
     [DllImport("user32.dll")] public static extern bool IsIconic(IntPtr window);
     [DllImport("user32.dll")] static extern int GetWindowLongW(IntPtr window, int what);
+    [DllImport("user32.dll")] static extern int SetWindowLongW(IntPtr window, int what, int value);
+    [DllImport("user32.dll")] static extern bool GetClientRect(IntPtr window, [Out] int[] size);
+    [DllImport("user32.dll")] static extern bool ClientToScreen(IntPtr window, [In, Out] int[] at);
     [DllImport("user32.dll")] static extern IntPtr SendMessageTimeoutW(IntPtr window, int message, IntPtr w, IntPtr l, int how, int milliseconds, out IntPtr said);
     [DllImport("user32.dll")] static extern bool GetClipCursor([Out] int[] at);
     [DllImport("user32.dll")] static extern bool ClipCursor(int[] at);
@@ -380,18 +404,22 @@ static class Native {
 static class Sound {
     [ComImport, Guid("BCDE0395-E52F-467C-8E3D-C4579291692E")] class Speakers { }
     [ComImport, Guid("A95664D2-9614-4F35-A746-DE8DB63617E6"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
-    interface ISpeakers { void EnumAudioEndpoints(int flow, int state, out IList found); }
+    interface ISpeakers { void EnumAudioEndpoints(int flow, int state, out IList found); [PreserveSig] int GetDefaultAudioEndpoint(int flow, int role, out ISpeaker one); }
     [ComImport, Guid("0BD7A1BE-7A1A-44DB-8397-CC5392387B5E"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
     interface IList { void GetCount(out int count); void Item(int at, out ISpeaker one); }
     [ComImport, Guid("D666063F-1587-4E43-81F1-B948E807363F"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
-    interface ISpeaker { void Activate(ref Guid what, int where, IntPtr with, [MarshalAs(UnmanagedType.IUnknown)] out object made); }
+    interface ISpeaker {
+        void Activate(ref Guid what, int where, IntPtr with, [MarshalAs(UnmanagedType.IUnknown)] out object made);
+        void Unused1();
+        void GetId([MarshalAs(UnmanagedType.LPWStr)] out string id);
+    }
     [ComImport, Guid("77AA99A0-1BD6-484F-8BC7-2C654C9A9B6F"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
     interface ISessions { void Unused1(); void Unused2(); void GetSessionEnumerator(out ISessionList found); }
     [ComImport, Guid("E2F5BB11-0570-40CA-ACDD-3AA01277DEE8"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
     interface ISessionList { void GetCount(out int count); void GetSession(int at, out ISession one); }
     [ComImport, Guid("BFB7FF88-7239-4FC9-8FA2-07C950BE9C6D"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
     interface ISession {
-        void Unused1(); void Unused2(); void Unused3(); void Unused4(); void Unused5(); void Unused6(); void Unused7(); void Unused8(); void Unused9();
+        void GetState(out int state); void Unused2(); void Unused3(); void Unused4(); void Unused5(); void Unused6(); void Unused7(); void Unused8(); void Unused9();
         void Unused10(); void Unused11();
         [PreserveSig] int GetProcessId(out int id);
     }
@@ -402,16 +430,99 @@ static class Sound {
         void GetMute([MarshalAs(UnmanagedType.Bool)] out bool mute);
     }
 
+    /// What Windows' own settings use to choose the loudspeaker everything plays on; not documented, and the same since Windows 7.
+    [ComImport, Guid("870AF99C-171D-4F9E-AF0D-E63DF40C2BC9")] class Choice { }
+    [ComImport, Guid("F8679F50-850A-41CF-9C72-430F290290C8"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    interface IChoice {
+        void Unused1(); void Unused2(); void Unused3(); void Unused4(); void Unused5(); void Unused6(); void Unused7(); void Unused8(); void Unused9(); void Unused10();
+        [PreserveSig] int SetDefaultEndpoint([MarshalAs(UnmanagedType.LPWStr)] string id, int role);
+    }
+    const string Loudspeakers = @"SOFTWARE\Microsoft\Windows\CurrentVersion\MMDevices\Audio\Render";
+
+    /// The loudspeaker Punktfunk listens at, the only one the TV hears; "" on a PC without it. It is made once and only hidden between streams.
+    static string TvSpeaker() {
+        using (var all = Registry.LocalMachine.OpenSubKey(Loudspeakers)) {
+            foreach (string one in all == null ? new string[0] : all.GetSubKeyNames())
+                using (var its = all.OpenSubKey(one + @"\Properties"))
+                    if (its != null && (its.GetValue("{a45c254e-df1c-4efd-8020-67d146a850e0},2") as string) == "Punktfunk Speakers") return "{0.0.0.00000000}." + one;
+        }
+        return "";
+    }
+
+    /// Has everything play where the TV hears it. Punktfunk shows that loudspeaker only while it streams, and leaves it to Windows to choose it
+    /// then: a game that opened its sound before Windows had, on the PC's monitor, was silent on the TV for as long as it ran (2026-12-25).
+    /// One chosen here is Windows' choice whenever it is there, and the PC's own is again once it is hidden. `false` while it is not there.
+    public static bool ToTv() {
+        string tv = TvSpeaker();
+        if (tv == "") return true;
+        try {
+            if (Default() == tv) return true;
+            if (!Choose(tv)) return false;
+            Log.Say("the sound goes to the TV");
+            return Default() == tv;
+        } catch (COMException) { return false; }
+    }
+
+    /// A game that plays elsewhere all the same, and only there, is told of a change of loudspeaker: most go along with one. `false` if none does.
+    public static bool Fetch(List<int> programs) {
+        string tv = TvSpeaker(), elsewhere = null;
+        bool there = false;
+        if (tv == "") return false;
+        Each((speaker, id, session) => {
+            int state;
+            session.GetState(out state);
+            if (state != 1 || !programs.Contains(id)) return;   // 1: it plays
+            if (speaker == tv) there = true; else elsewhere = speaker;
+        });
+        if (there || elsewhere == null) return false;
+        Log.Say("the game plays where the TV does not hear it");
+        Choose(elsewhere);
+        System.Threading.Thread.Sleep(300);
+        Choose(tv);
+        return true;
+    }
+
+    static string Default() {
+        ISpeaker one;
+        string id;
+        if (((ISpeakers)new Speakers()).GetDefaultAudioEndpoint(0, 0, out one) < 0) return "";
+        one.GetId(out id);
+        return id;
+    }
+    static bool Choose(string id) {
+        var choice = (IChoice)new Choice();
+        bool so = true;
+        for (int role = 0; role < 3; role++) so &= choice.SetDefaultEndpoint(id, role) >= 0;   // all of a program's uses: sounds, films, calls
+        return so;
+    }
+
     public static void Mute(List<int> programs, bool mute) { Set(id => programs.Contains(id) ? mute : (bool?)null); }
 
     /// Nothing else is heard: all that plays in this account is in the TV's stream, such as the tune Windows has for a thing on the USB that comes
-    /// and goes, which counts as program 0. Windows remembers it for each program and loudspeaker, so [`All`] has to follow.
-    public static void Only(List<int> programs) { Set(id => !programs.Contains(id)); }
+    /// and goes, which counts as program 0. Windows remembers it for each program and loudspeaker, so [`All`] has to follow. Whoever listens there
+    /// for the TV has a volume too, and hears nothing with it off (2026-12-24 and 25: the TV had hardly any sound from PC games).
+    public static void Only(List<int> programs) {
+        var listens = Process.GetProcessesByName("punktfunk-host").Select(one => one.Id).ToList();
+        Set(id => !programs.Contains(id) && !listens.Contains(id));
+    }
 
     public static void All() { Set(id => false); }
 
     static void Set(Func<int, bool?> silent) {
+        Each((speaker, id, one) => {
+            bool now;
+            var nobody = Guid.Empty;
+            var its = (IVolume)one;
+            its.GetMute(out now);
+            var wanted = silent(id);
+            if (wanted != null && wanted != now) its.SetMute(wanted.Value, ref nobody);
+        });
+    }
+
+    /// Every program at every loudspeaker: the loudspeaker, the program, and its volume there.
+    static void Each(Action<string, int, ISession> look) {
         try {
+            string at;
             IList speakers;
             int count, sessions, id;
             ((ISpeakers)new Speakers()).EnumAudioEndpoints(0, 1, out speakers);   // the ones that play, and are there
@@ -422,19 +533,14 @@ static class Sound {
                 ISessionList list;
                 var what = typeof(ISessions).GUID;
                 speakers.Item(i, out speaker);
+                speaker.GetId(out at);
                 speaker.Activate(ref what, 23, IntPtr.Zero, out made);
                 ((ISessions)made).GetSessionEnumerator(out list);
                 list.GetCount(out sessions);
                 for (int j = 0; j < sessions; j++) {
                     ISession one;
-                    var nobody = Guid.Empty;
                     list.GetSession(j, out one);
-                    if (one.GetProcessId(out id) < 0) continue;
-                    bool now;
-                    var its = (IVolume)one;
-                    its.GetMute(out now);
-                    var wanted = silent(id);
-                    if (wanted != null && wanted != now) its.SetMute(wanted.Value, ref nobody);
+                    if (one.GetProcessId(out id) >= 0) look(at, id, one);
                 }
             }
         } catch (COMException) { }   // a loudspeaker went while it was looked at; the next look is a second away

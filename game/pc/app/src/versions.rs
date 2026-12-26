@@ -83,6 +83,11 @@ pub fn newer(newest: &str, installed: &str) -> bool {
     numbers(newest).cmp(&numbers(installed)) == Ordering::Greater
 }
 
+/// Whether neither is newer than the other: makers write one version with a `v` before it or a zero after it.
+pub fn same(one: &str, other: &str) -> bool {
+    !newer(one, other) && !newer(other, one)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

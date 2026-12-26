@@ -682,7 +682,7 @@ if ($exe) {
     # more to bring an account to the screen, once or twice in every start after a sleep; a start that finds it there needs none.
     $program = "$resting\rest.exe"
     $beside = "$resting\play.exe"   # a copy, which stands beside a game
-    $sources = 'rest.cs', 'play.cs', 'frames.cs', 'fit.cs', 'smooth.cs', 'pad.cs', 'light.cs', 'aside.cs', 'native.cs'
+    $sources = 'rest.cs', 'play.cs', 'frames.cs', 'fit.cs', 'smooth.cs', 'pad.cs', 'light.cs', 'aside.cs', 'dark.cs', 'darkdevices.cs', 'native.cs'
     $tvScreen = 'Punktfunk', '2'   # how the display adapter is called that it makes for the TV, and how many times as fast as the stream it runs that screen
     $sources | ForEach-Object { Fetch $_ "$env:TEMP\$_" }
     $its = "$env:COMPUTERNAME\$Name"
@@ -755,6 +755,19 @@ Start-Process "$env:SystemRoot\explorer.exe"
         if (Get-Process -IncludeUserName | Where-Object UserName -eq $its) { Start-ScheduledTask 'LumaGame rest' }
         Start-ScheduledTask 'LumaGame stand back'
         Start-ScheduledTask 'LumaGame lock on wake'
+    }
+
+    # Punktfunk's owner profile shows a device of the owner's whatever is on the PC's screen. After a start of the PC that is this account, resting
+    # and black, and the owner's own profile opens only once he has signed in. This has Windows' sign-in screen there instead.
+    $owner = @(Punktfunk GET /profiles | ForEach-Object { $_ } | Where-Object owner)[0].id
+    if ($owner) {
+        $way = @{ on = 'stream.started'; filter = @{ profile = $owner }; run = "`"$program`" away" }
+        Part "a device that asks for the PC's screen while '$Name' rests gets Windows' sign-in screen" {
+            @((Punktfunk GET /hooks).hooks | Where-Object { $_.run -eq $way.run -and $_.filter.profile -eq $owner }).Count -eq 1
+        } {
+            $kept = @((Punktfunk GET /hooks).hooks | Where-Object { $_ -and $_.run -ne $way.run })
+            Punktfunk PUT /hooks @{ hooks = $kept + $way } | Out-Null
+        }
     }
 
     # A lighter Windows for that account (light.cs): the companion in the desktop's place from its next sign-in, and the settings. A game of

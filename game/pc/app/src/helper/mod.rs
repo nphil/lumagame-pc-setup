@@ -54,6 +54,8 @@ pub enum Job {
     ShaderStore { on: Option<bool> },
     /// Whether games get frame generation; without `on` it is only looked at.
     Frames { on: Option<bool> },
+    /// Whether the desk goes dark while only the TV is used; without `on` it is only looked at.
+    DarkDesk { on: Option<bool> },
     /// A one-time code for the first window on this PC.
     Code {},
     /// The certificate fingerprints of the devices paired with Punktfunk, and nothing else of them.
@@ -96,6 +98,7 @@ impl Job {
             Job::Art { .. } => "art",
             Job::ShaderStore { .. } => "shader-store",
             Job::Frames { .. } => "frames",
+            Job::DarkDesk { .. } => "dark-desk",
             Job::Code {} => "code",
             Job::Paired {} => "paired",
             Job::Update { .. } => "update",
@@ -109,7 +112,7 @@ impl Job {
 
     /// Reads are asked every second while somebody looks; only what changes something is worth a line.
     fn changes(&self) -> bool {
-        matches!(self, Job::ShaderStore { on: Some(_) } | Job::Frames { on: Some(_) } | Job::Code {} | Job::Update { .. } | Job::UndoUpdate { .. } | Job::Tend { .. })
+        matches!(self, Job::ShaderStore { on: Some(_) } | Job::Frames { on: Some(_) } | Job::DarkDesk { on: Some(_) } | Job::Code {} | Job::Update { .. } | Job::UndoUpdate { .. } | Job::Tend { .. })
     }
 }
 
@@ -194,8 +197,8 @@ pub enum Client {
     Elsewhere,
 }
 
-/// Punktfunk's list of games as last read.
-type Library = Option<(Instant, Vec<punktfunk::Title>)>;
+/// Punktfunk's list of games as last read, when, and how many games had come or gone by jobs (`Games::moves`) by then.
+type Library = Option<(Instant, u64, Vec<punktfunk::Title>)>;
 
 pub struct Jobs<S: System> {
     system: Arc<S>,
@@ -231,9 +234,16 @@ impl<S: System> Jobs<S> {
     }
 
     fn shelf(&self) -> Result<Value, String> {
-        // Punktfunk not answering leaves what Steam says.
-        let entries = self.titles(&mut self.hold(), false).map(punktfunk::entries).unwrap_or_default();
-        to_value(&self.games.shelf(&*self.system, &entries))
+        loop {
+            let moves = self.games.moves();
+            // Punktfunk not answering leaves what Steam says.
+            let entries = self.titles(&mut self.hold(), false).map(punktfunk::entries).unwrap_or_default();
+            let shelf = self.games.shelf(&*self.system, &entries);
+            // With a job that ended meanwhile this shelf would have neither the job nor the game.
+            if self.games.moves() == moves {
+                return to_value(&shelf);
+            }
+        }
     }
 
     fn update_run(&self) -> update::Run {
@@ -314,6 +324,10 @@ impl<S: System> Jobs<S> {
                 let _one = self.hold();
                 self.frames(*on)
             }
+            Job::DarkDesk { on } => {
+                let _one = self.hold();
+                self.dark_desk(*on)
+            }
             Job::Code {} => {
                 let _one = self.hold();
                 let code = auth::token();
@@ -335,10 +349,28 @@ impl<S: System> Jobs<S> {
     }
 
     fn titles<'a>(&self, kept: &'a mut Library, fresh: bool) -> Result<&'a [punktfunk::Title], String> {
-        if fresh || kept.as_ref().is_none_or(|(at, _)| at.elapsed() > LIBRARY_KEPT) {
-            *kept = Some((Instant::now(), punktfunk::library(&*self.system)?));
+        let moves = self.games.moves();
+        if fresh || kept.as_ref().is_none_or(|(at, then, _)| at.elapsed() > LIBRARY_KEPT || *then != moves) {
+            *kept = Some((Instant::now(), moves, punktfunk::library(&*self.system)?));
         }
-        Ok(kept.as_ref().map_or(&[], |(_, t)| t))
+        Ok(kept.as_ref().map_or(&[], |(_, _, t)| t))
+    }
+
+    /// The switch is the file `dark.off`, which `rest.exe` looks for beside itself: on without it. Where the setup
+    /// has put no `dark.cs` there is nothing to switch.
+    fn dark_desk(&self, set: Option<bool>) -> Result<Value, String> {
+        let folder = self.system.games_folder();
+        if !folder.join("dark.cs").exists() {
+            return Err("Dark desk is not on this PC yet: run the setup again.".into());
+        }
+        let off = folder.join("dark.off");
+        let done = match set {
+            Some(true) if off.exists() => std::fs::remove_file(&off),
+            Some(false) => std::fs::write(&off, ""),
+            _ => Ok(()),
+        };
+        done.map_err(|e| format!("Dark desk could not be switched: {e}."))?;
+        Ok(json!({ "on": !off.exists() }))
     }
 
     /// The switch is what is in the folder `frames`: set aside into `frames.off` it is off, and `play.exe`
@@ -699,6 +731,23 @@ pub(crate) mod tests {
         let (certificate, _) = crate::http::certificate(&folder, vec!["localhost".into()]).unwrap();
         let answer = jobs.run(Pipe::Owner, &Job::Code {}).unwrap();
         assert_eq!(answer["key"].as_str(), crate::http::pin(&certificate).as_deref());
+    }
+
+    #[test]
+    fn dark_desk_is_switched_by_the_file_rest_looks_for() {
+        let jobs = jobs();
+        let switch = |on| jobs.run(Pipe::Service, &Job::DarkDesk { on });
+        assert!(switch(None).is_err(), "no dark.cs: nothing to switch");
+        let folder = jobs.system.games_folder();
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(folder.join("dark.cs"), "").unwrap();
+        assert_eq!(switch(None), Ok(json!({ "on": true })));
+        for _ in 0..2 {
+            assert_eq!(switch(Some(false)), Ok(json!({ "on": false })));
+        }
+        assert!(folder.join("dark.off").exists());
+        assert_eq!(switch(Some(true)), Ok(json!({ "on": true })));
+        assert!(!folder.join("dark.off").exists());
     }
 
     #[test]

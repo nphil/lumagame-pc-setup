@@ -11,6 +11,7 @@ mod vdf;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
@@ -130,6 +131,8 @@ pub struct AfterPlay {
 #[derive(Default)]
 pub struct Games {
     state: Mutex<State>,
+    /// How many games have come or gone by jobs of ours.
+    moves: AtomicU64,
 }
 
 fn app_of(id: &str) -> Option<u32> {
@@ -399,15 +402,24 @@ impl Games {
     /// Ends what the list of games shows as it is now.
     fn settle(&self, system: &dyn System, now: Millis) {
         let listed = punktfunk::library(system).map(|titles| titles.iter().filter_map(|t| app_of(&t.id)).collect::<BTreeSet<_>>());
-        self.lock().queue.retain(|work| {
+        let mut state = self.lock();
+        state.queue.retain(|work| {
             let Some(since) = work.through else { return true };
             let before = |listed: &BTreeSet<u32>| listed.contains(&work.app) == (work.action == Action::Remove);
             let waits = now.saturating_sub(since) < LISTED && listed.as_ref().is_ok_and(before);
             if !waits {
                 log(&format!("steam {}: done", work.app));
+                self.moves.fetch_add(1, Ordering::Relaxed);
             }
             waits
         });
+    }
+
+    /// Another number each time a game came or went by a job: a list of games from before is out of date then. The lock has whoever finds
+    /// the job gone find the new number too.
+    pub fn moves(&self) -> u64 {
+        let _state = self.lock();
+        self.moves.load(Ordering::Relaxed)
     }
 
     /// Asks Steam for the checks, and sees that it is there for what it has to do.
@@ -837,8 +849,10 @@ mod tests {
         assert!(pc.step());
         assert_eq!((step(&pc), pc.game(620).can), (Some("Finishing".into()), Vec::new()));
         assert!(pc.ask(620, Action::Stop).is_err(), "which would take the game away again");
+        assert_eq!(pc.games.moves(), 0);
         lists(&mut pc, r#"[{"id":"steam:620","store":"steam","title":"Portal 2","art":{}}]"#);
         assert!(!pc.step());
+        assert_eq!(pc.games.moves(), 1, "the helper reads the list anew");
 
         pc.ask(620, Action::Remove).unwrap();
         pc.step();

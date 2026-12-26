@@ -38,7 +38,14 @@ pub struct Status {
     /// What was done and is not yet in the list of changes.
     pub finished: Vec<Finished>,
     /// The version Undo would put back, by part.
-    pub kept: BTreeMap<String, String>,
+    pub kept: BTreeMap<String, Before>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug)]
+pub struct Before {
+    pub version: String,
+    /// The version Undo takes away again; when another one is in use by now, there is nothing to undo.
+    pub instead_of: String,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
@@ -84,9 +91,8 @@ struct Running {
 
 #[derive(Serialize, Deserialize, Clone)]
 struct Kept {
-    version: String,
-    /// The version Undo takes away again; when another one is in use by now, there is nothing to undo.
-    instead_of: String,
+    #[serde(flatten)]
+    before: Before,
     at: PathBuf,
 }
 
@@ -265,10 +271,10 @@ impl Updates {
             None => {
                 let kept = kept.ok_or("There is no update to take back.")?;
                 let from = one.installed(&run)?;
-                if versions::newer(&from, &kept.instead_of) || versions::newer(&kept.instead_of, &from) {
+                if !versions::same(&from, &kept.before.instead_of) {
                     return Err("It was updated elsewhere since, so this cannot take it back.".into());
                 }
-                (from, kept.version, Work::Back(kept.at))
+                (from, kept.before.version, Work::Back(kept.at))
             }
         };
         {
@@ -303,7 +309,7 @@ impl Updates {
             running: state.running.as_ref().map(|r| UnderWay { part: r.part.clone(), progress: lock(&self.progress).clone(), undo: r.undo }),
             failed: state.failed.clone(),
             finished: state.finished.clone(),
-            kept: state.kept.iter().map(|(part, k)| (part.clone(), k.version.clone())).collect(),
+            kept: state.kept.iter().map(|(part, k)| (part.clone(), k.before.clone())).collect(),
         }
     }
 
@@ -327,7 +333,7 @@ impl Updates {
                 match kept.filter(|_| !running.undo) {
                     Some(at) => {
                         log(&format!("{}: {} is kept, {} MB", running.part, running.from, size_of_all(&at) >> 20));
-                        state.kept.insert(running.part, Kept { version: running.from, instead_of: running.to, at });
+                        state.kept.insert(running.part, Kept { before: Before { version: running.from, instead_of: running.to }, at });
                     }
                     None => {
                         state.kept.remove(&running.part);

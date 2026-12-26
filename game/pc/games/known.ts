@@ -51,12 +51,15 @@ export function known(dir: string, streamline = STREAMLINE): Known | null | unde
         logo: `${CDN}/logo/b0193de7b34f7a21669f60a421e8f904.png`,
       },
       start,
-      ways: fs.existsSync(streamline)
-        ? [
-            { id: "120", title: "Zelda 120 fps", start: longshot(dir, SMOOTH)! },
-            { id: "rt", title: "Zelda ray tracing", start: longshot(dir, RAY_TRACING)! },
-          ]
-        : [],
+      ways: [
+        { id: "quick", title: "Zelda quick", start: longshot(dir, QUICK, ["HOS_FPS_MAX=90"])! },
+        ...(fs.existsSync(streamline)
+          ? [
+              { id: "120", title: "Zelda 120 fps", start: longshot(dir, SMOOTH)! },
+              { id: "rt", title: "Zelda ray tracing", start: longshot(dir, RAY_TRACING)! },
+            ]
+          : []),
+      ],
     }
   );
 }
@@ -94,6 +97,17 @@ const SHARP = [
   "system/detail:view_distance_preset=6", // Extreme
   "system/graphics:vsync=0", // Auto: no wait and no tearing
   "system/graphics:frame_rate_cap=2", // 60
+  "system/graphics:frame_generation=0", // Off
+];
+
+/** Up to 90 frames, each drawn by the game from a smaller picture: the stick is answered 14 ms sooner than with `SHARP`, and motion is a little less
+ *  even (docs/lumagame/latency.md). Longshot's own list of limits has none between 60 and 120, hence HOS_FPS_MAX. */
+const QUICK = [
+  ...ALWAYS,
+  "system/graphics:resolution=58%",
+  "system/graphics:dlss_model=5", // CNN (F)
+  "system/detail:view_distance_preset=5", // Ultra
+  "system/graphics:vsync=0", // Auto
   "system/graphics:frame_generation=0", // Off
 ];
 
@@ -143,7 +157,7 @@ const given = (sets: string[]): string[] => {
 /** Longshot (git.magicbean.dev/MagicBeanDev/Longshot) builds the game once per installed version. Its guide allows one way to start it:
  *  `Longshot.exe` of the version with the player's profile. `longshot-game.exe` refuses alone, and `LongshotLauncher.exe` stops at its
  *  own window. The launcher's updates add a version folder, so the newest built one is looked for each time. */
-function longshot(dir: string, sets: string[]): Start | null | undefined {
+function longshot(dir: string, sets: string[], env: string[] = []): Start | null | undefined {
   let found = false;
   const built: { version: string; at: number }[] = [];
   let level = [dir];
@@ -178,7 +192,7 @@ function longshot(dir: string, sets: string[]): Start | null | undefined {
   // 39 s more at every start, and hitches of up to 0.45 s where it has let go of them again (2026-12-23). `create` keeps it from that.
   const tools = [data, path.join(data, "..", "cache")].map((at) => path.join(at, "longshot-builder")).find((at) => fs.existsSync(path.join(at, "shaders")));
   return {
-    env: tools ? [`LONGSHOT_CACHE=${tools}`, "RX_VK_LOAD=create"] : [],
+    env: [...(tools ? [`LONGSHOT_CACHE=${tools}`, "RX_VK_LOAD=create"] : []), ...env],
     program: path.join(version, "Longshot.exe"),
     args: [...(profile ? ["--profile", path.join(data, "profiles", String(profile))] : []), ...given(sets)],
   };

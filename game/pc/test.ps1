@@ -21,6 +21,8 @@ function Until($seconds, [scriptblock]$so) {
     for ($i = 0; $i -lt $seconds; $i++) { if (& $so) { return $true }; Start-Sleep 1 }
     $false
 }
+# Which screen counts as the TV's. The companion reads the file every so often, and Windows lets nobody write it in that moment.
+function Tv-Is($screen) { if (-not (Until 10 { try { Set-Content $tv $screen -ErrorAction Stop; $true } catch { $false } })) { throw "$tv cannot be written" } }
 function Session($of = 'Game') { (Get-Process explorer, rest -IncludeUserName -ErrorAction SilentlyContinue | Where-Object UserName -like "*\$of" | Select-Object -First 1).SessionId }
 # Of the account for games. Another program of the same name stands by for the other accounts, outside any of them.
 function Resting { @(Get-Process rest -ErrorAction SilentlyContinue | Where-Object SessionId -eq $game) }
@@ -140,15 +142,22 @@ $png = $png.ToArray()
 [IO.File]::WriteAllBytes("$env:TEMP\game.ico", [byte[]](0, 0, 1, 0, 1, 0, 0, 0, 0, 0, 1, 0, 32, 0) + [BitConverter]::GetBytes($png.Length) + [byte[]](22, 0, 0, 0) + $png)
 (New-Object Drawing.Bitmap 300, 450).Save("$oot\cover mine.png", [Drawing.Imaging.ImageFormat]::Png)
 Set-Content "$env:TEMP\game.cs" @'
-using System; using System.Diagnostics; using System.IO; using System.Text.RegularExpressions; using System.Windows.Forms;
+using System; using System.Diagnostics; using System.Drawing; using System.IO; using System.Runtime.InteropServices; using System.Text.RegularExpressions; using System.Windows.Forms;
 static class Game {
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] static extern IntPtr LoadLibrary(string name);
     static void Main(string[] args) {
         string me = Process.GetCurrentProcess().MainModule.FileName, at = Path.GetDirectoryName(me);
         if (Path.GetFileName(me).ToLower() != "longshot.exe") {
             // Uses the processor as one that draws does: one that does not is taken for dead 15 s after it went on.
             var draws = new Timer { Interval = 15, Enabled = true };
             draws.Tick += delegate { for (var one = Stopwatch.StartNew(); one.ElapsedMilliseconds < 1; ) { } };
-            Application.Run(new Form { Text = "Ocarina of Time", WindowState = FormWindowState.Maximized });
+            var window = new Form { Text = "Ocarina of Time", WindowState = FormWindowState.Maximized };
+            if (File.Exists(@"C:\Users\Public\window.txt")) {   // one for a controller that opens in a window
+                LoadLibrary("dinput8.dll");
+                window.WindowState = FormWindowState.Normal;
+                window.ClientSize = new Size(640, 360);
+            }
+            Application.Run(window);
             return;
         }
         string copy = Regex.Match(File.ReadAllText(Path.Combine(args[1], "profile.json")), "\"game\": *\"([^\"]+)\"").Groups[1].Value.Replace(@"\\", @"\").Replace(@"\\?\", ""), read;
@@ -158,7 +167,7 @@ static class Game {
     }
 }
 '@
-& "$env:SystemRoot\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo /target:winexe "/win32icon:$env:TEMP\game.ico" /r:System.Windows.Forms.dll "/out:$version\Longshot.exe" "$env:TEMP\game.cs"
+& "$env:SystemRoot\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo /target:winexe "/win32icon:$env:TEMP\game.ico" /r:System.Windows.Forms.dll /r:System.Drawing.dll "/out:$version\Longshot.exe" "$env:TEMP\game.cs"
 Copy-Item "$version\Longshot.exe" "$version\builds\default\longshot-game.exe"
 $rehearsal = 'D:\SteamLibrary\steamapps\common\Rehearsal'
 Copy-Item "$version\Longshot.exe" "$rehearsal\rehearsal.exe"
@@ -243,6 +252,33 @@ foreach ($wide in 1280, 1920, 2560, 3200) {
     $is = (Steps $spread)[0]
     Must "one of $wide points that is spread over 3840 is known as that ($is)" ($is -ge 16)
 }
+Write-Host '== dark desk: what goes to the desk, and when'
+# The parts that need no device (dark.cs, darkdevices.cs).
+$desk = [Reflection.Assembly]::LoadFile('C:\ProgramData\LumaGame\play.exe')
+function Of-Desk($type, $name, $values) { , $desk.GetType($type).GetMethod($name, [Reflection.BindingFlags]'Public,NonPublic,Static').Invoke($null, [object[]]$values) }
+$report = Of-Desk Razer Packet @([byte]0x3F, [byte]0x0F, [byte]0x04, [byte[]](0, 0x1A, 255))
+Must 'a report to a Razer device has openrazer''s layout and checksum' ($report.Length -eq 91 -and "$($report[0..9])" -eq '0 0 63 0 0 0 3 15 4 0' -and $report[10] -eq 0x1A -and $report[11] -eq 255 -and $report[89] -eq 0xED -and $report[90] -eq 0)
+$board = [byte[]](, 0xFF * 185); $board[0] = 0x52
+$out = Of-Desk Board Dark @(, $board)
+Must 'the board gets no effect and no brightness in any zone, saves nothing, and keeps the rest' ($out[1] -eq 0 -and $out[5] -eq 0x83 -and $out[53] -eq 0 -and $out[57] -eq 0xFF -and $out[174] -eq 0 -and $out[178] -eq 0x83 -and $out[184] -eq 0 -and
+    @(0..184 | Where-Object { $out[$_] -ne $board[$_] }).Count -eq 36)
+$light = [byte[]](, 0x64 * 6476); [BitConverter]::GetBytes(2).CopyTo($light, 8)
+foreach ($zone in @(76, 1, 0), @(276, 4, 1)) { [BitConverter]::GetBytes($zone[1]).CopyTo($light, $zone[0]); [BitConverter]::GetBytes($zone[2]).CopyTo($light, $zone[0] + 4) }
+$out = Of-Desk Card Dark @(, $light)
+Must 'the card''s zones lose their brightness, both of one that swings, and nothing else' ("$(0..6475 | Where-Object { $out[$_] -ne $light[$_] })" -eq '87 284 285')
+$report = Of-Desk Keyboard Packet @(33, [byte[]](7, 3, 1, 0))
+Must 'a VIA command stands behind the report''s number' ($report.Length -eq 33 -and "$($report[0..4])" -eq '0 7 3 1 0')
+Must 'a monitor stands by where it may, and is else only turned down' ((Of-Desk DeskMonitor Plan @($true, 70)) -eq 'power 70' -and (Of-Desk DeskMonitor Plan @($true, -1)) -eq 'power' -and
+    (Of-Desk DeskMonitor Plan @($false, 70)) -eq 'brightness 70' -and $null -eq (Of-Desk DeskMonitor Plan @($false, 0)))
+function Due($on, $playing, $seconds, $streams) { Of-Desk Darkness Due @($on, $playing, [TimeSpan]::FromSeconds($seconds), $streams) }
+Must 'dark only while the TV plays, streamed to, after a minute without a hand at the desk' ((Due $true $true 60 $true) -and -not (Due $false $true 60 $true) -and -not (Due $true $false 60 $true) -and -not (Due $true $true 59 $true) -and -not (Due $true $true 60 $false))
+$notes = [Collections.Generic.Dictionary[string, string]]::new()
+$notes['monitor \\?\DISPLAY#GSM5BD3#5&1&0#{e6f07b5f}'] = 'power 70'; $notes['mouse'] = '255 300'
+$read = Of-Desk Notes Parse @((Of-Desk Notes Said @($notes)) + 'board')   # the last line cut off
+Must 'what was changed is read back as it was noted' ($read.Count -eq 2 -and "$($notes.Keys | Where-Object { $read[$_] -ne $notes[$_] })" -eq '')
+Must 'a resting stick is no hand, one moved is; the hat only jumps' (-not (Of-Desk DeskPads Moved @([uint16]0x30, [uint32]128, [uint32]150, [uint32]255)) -and (Of-Desk DeskPads Moved @([uint16]0x30, [uint32]128, [uint32]200, [uint32]255)) -and
+    (Of-Desk DeskPads Moved @([uint16]0x39, [uint32]8, [uint32]2, [uint32]15)) -and -not (Of-Desk DeskPads Moved @([uint16]0x39, [uint32]8, [uint32]8, [uint32]15)))
+
 function Seen { (& curl.exe -sSk -H "Authorization: Bearer $token" $at/profiles | ConvertFrom-Json) | ForEach-Object { $_ } | Where-Object display_name -eq 'Game' }
 # The states LumaGame reads (`account` in game/engines/punktfunk/src/library.rs).
 Must 'Punktfunk waits for the account to sign in' ((Seen).seat.state -eq 'unavailable' -and (Seen).seat.detail_id -eq 'seatline_sign_in_once')
@@ -261,12 +297,13 @@ if ($portal.description) { Must 'as one for one player, as its shop says' ($kind
 
 $zelda = $list | Where-Object id -like 'own-games:*'
 $zelda | ConvertTo-Json -Depth 6 | ForEach-Object { $_ -replace '"data:[^"]{60}[^"]*"', '"data: ..."' } | Write-Host
-if (@($zelda).Count -ne 1) {
+if (@($zelda).Count -ne 2) {
     & curl.exe -sSk -H "Authorization: Bearer $token" $at/plugin-access
     Get-Content "$env:ProgramData\punktfunk\plugin-state\own-games\*" -ErrorAction SilentlyContinue
     & $exe plugins list
 }
-Must 'of the games folder only the wanted game is on the list' (@($zelda).Count -eq 1 -and -not ($list.title -match 'TOTK'))
+Must 'of the games folder only the wanted game is on the list, with the way that needs no tool' (@($zelda).Count -eq 2 -and @($zelda.id -like '*-quick').Count -eq 1 -and -not ($list.title -match 'TOTK'))
+$zelda = $zelda | Where-Object id -notlike '*-quick'
 Must 'under its own name and console' ($zelda.title -eq 'The Legend of Zelda: Ocarina of Time' -and $zelda.platform -eq 'Switch 2')
 if ($zelda.description) { Must 'with the text of the remake, not of the game it remakes' ($zelda.release_year -eq 2026 -and $zelda.description -match 'remake') }
 else { Write-Host 'Wikipedia did not answer this time: no text to look at' }
@@ -516,6 +553,17 @@ Move-Mouse
 Start-Sleep 5
 Must 'and whoever uses it is left alone' ((Front) -eq $game)
 
+Write-Host '== a device of the owner asks for the screen while the account rests'
+Must 'Punktfunk is told what to run then' (@((& curl.exe -sSk -H "Authorization: Bearer $token" $at/hooks | ConvertFrom-Json).hooks | Where-Object run -like '*rest.exe" away').Count -eq 1)
+Rest-Anew
+Dark 'it rests'
+As-Game $rest 'away C:\Users\Public\what-happened.json' 'away'   # as Punktfunk runs it
+Must 'the sign-in screen takes its place' (Until 20 { (Front) -ne $game })
+$gone = Get-Date
+Must 'and it is back two minutes later, as nobody signed in' (Until 200 { (Front) -eq $game })
+while (((Get-Date) - $gone).TotalSeconds -lt 130) { Start-Sleep 1 }
+Rest-Anew
+
 Write-Host '== somebody leaves the PC'
 As-Game 'tsdiscon.exe'
 Must 'the sign-in screen is there' (Until 20 { (Front) -ne $game })
@@ -537,6 +585,12 @@ function Still($program) { (Open $program) -and -not (Threads $program | Where-O
 function Noted($text) { [bool]((Get-Content C:\Users\Game\AppData\Local\LumaGame\play.txt -ErrorAction SilentlyContinue) -match $text) }
 function To-Start($id) { Set-Content "$env:TEMP\start.json" (@{ app_id = $id } | ConvertTo-Json -Compress) -Encoding ascii }
 function Open($program) { @(Get-Process $program -ErrorAction SilentlyContinue) }
+# Two minutes after a leaving the PC rests again, whatever came between, so the one before has its turn first.
+function Leave {
+    while (((Get-Date) - $script:gone).TotalSeconds -lt 130) { Start-Sleep 1 }
+    $script:gone = Get-Date
+    As-Game 'tsdiscon.exe'
+}
 Rest-Anew   # as on a PC: the key Punktfunk presses for a game that starts is not one of the desk's
 Dark 'the PC rests'
 Ask launch
@@ -546,7 +600,7 @@ $first = (Beside).ProcessId
 Start-Sleep 5
 Write-Host "its threads: $((Threads longshot-game | Group-Object | ForEach-Object { "$($_.Count) $($_.Name)" }) -join ', ')"
 Must 'and moves, with the account on the screen' ((Front) -eq $game -and -not (Still longshot-game))
-As-Game 'tsdiscon.exe'
+Leave
 Must 'it stands still once the account is off the screen' (Until 30 { Still longshot-game })
 Must 'Punktfunk has started anew' (Until 60 { (Seen).seat.state -eq 'stopped' })
 & curl.exe -sSk -X POST -H "Authorization: Bearer $token" "$at/profiles/$id/wake"
@@ -575,7 +629,7 @@ $tv = "$env:ProgramData\LumaGame\tv-screen.txt"
 $usual = Get-Content $tv
 $card = (Get-CimInstance Win32_VideoController | Select-Object -First 1).Name
 Write-Host "the screen is of $card"
-Set-Content $tv $card
+Tv-Is $card
 # Windows' own library of that name stands in for the one the setup fetches for an RTX 20 or 30.
 $frames = "$env:ProgramData\LumaGame\frames"
 Copy-Item "$env:SystemRoot\System32\version.dll" "$frames\MFGUnlocker.dll"
@@ -621,8 +675,8 @@ Must 'the TV has left before its screen goes' (Until 10 { Noted 'the TV leaves' 
 if ($kind -eq 'single') { Must 'and the game stands still by then' (Until 10 { Still rehearsal }) }
 Streams 'true'
 Must 'it goes on when the TV looks again' (Until 10 { (Noted 'the TV looks again') -and -not (Still rehearsal) })
-Set-Content $tv $usual
-As-Game 'tsdiscon.exe'
+Tv-Is $usual
+Leave
 if ($kind -eq 'single') { Must 'it stands still once the account is off the screen' (Until 40 { Still rehearsal }) }
 else { Must 'it goes on without a sound, as one that is played with others' (Until 40 { Noted 'goes on without a sound' }) }
 Must 'Punktfunk has started anew here too' (Until 60 { (Seen).seat.state -eq 'stopped' })
@@ -644,7 +698,7 @@ Must 'which Punktfunk notices' (Until 20 { (State) -in '', 'exited' })
 [IO.File]::WriteAllText($endpoint, $own)
 Set-Content C:\Users\Public\ask.txt ''
 Stop-Process -Name steam -Force
-Set-Content $tv $card
+Tv-Is $card
 Rest-Anew
 Ask launch
 Must 'what Steam asks first is on the TV' (Until 40 { Noted 'waits for an answer: steam, Steam Dialog' })
@@ -660,7 +714,7 @@ New-Item -ItemType Directory "$frames\streamline" | Out-Null
 Set-Content "$frames\streamline\sl.interposer.dll" "Nvidia's"
 $build = "$version\builds\default"
 Must 'Longshot is on the list once for each way to play it' (Until 120 {
-    @(& curl.exe -sSk -H "Authorization: Bearer $token" $at/library | ConvertFrom-Json | ForEach-Object { $_ } | Where-Object id -like 'own-games:*').Count -eq 3
+    @(& curl.exe -sSk -H "Authorization: Bearer $token" $at/library | ConvertFrom-Json | ForEach-Object { $_ } | Where-Object id -like 'own-games:*').Count -eq 4
 })
 foreach ($way in '-120', '') {
     $its = "$($zelda.id)$way"
@@ -672,9 +726,22 @@ foreach ($way in '-120', '') {
     Ask end
     Must 'and ends' (Until 40 { (Open longshot-game).Count -eq 0 -and (Open play).Count -eq 0 -and (State $its) -in '', 'exited' })
 }
-Remove-Item C:\Users\Public\ask.txt, C:\Users\Public\steam.txt
+Remove-Item C:\Users\Public\ask.txt
+Set-Content C:\Users\Public\window.txt ''
+To-Start 'steam:400'
+Ask launch
+Must 'a game that opens in a window is given all of the TV that its shape has room for' (Until 60 {
+    if ("$(Get-Content C:\Users\Game\AppData\Local\LumaGame\play.txt -Raw)" -notmatch 'TV {X=(-?\d+),Y=(-?\d+),Width=(\d+),Height=(\d+)}') { return $false }
+    $x, $y, $wide, $high = 1..4 | ForEach-Object { [int]$Matches[$_] }
+    $by = [Math]::Min($wide / 640, $high / 360)
+    $its = [int](640 * $by), [int](360 * $by)
+    Noted "the game is on the TV, in front, {X=$($x + [Math]::Floor(($wide - $its[0]) / 2)),Y=$($y + [Math]::Floor(($high - $its[1]) / 2)),Width=$($its[0]),Height=$($its[1])}"
+})
+Ask end
+Must 'and ends as any other' (Until 40 { (Open rehearsal).Count -eq 0 -and (Open play).Count -eq 0 -and (State) -in '', 'exited' })
+Remove-Item C:\Users\Public\window.txt, C:\Users\Public\steam.txt
 Remove-Item "$frames\*" -Recurse
-Stop-Process -Name steam -Force
+Open steam | Stop-Process -Force
 To-Start 'steam:400'
 Ask launch
 Must 'Steam is asked for it once more' (Until 30 { Test-Path C:\Users\Public\steam.txt })
@@ -719,7 +786,7 @@ Must 'when nobody looks the one over the game is gone, and another is ready' (Un
 $ready = (Open LosslessScaling).Id
 Streams 'true'
 Must 'which begins with the return' (Until 10 { (Open LosslessScaling).Id -eq $ready -and "$(Get-Content C:\Users\Game\AppData\Local\LumaGame\play.txt -Raw)" -match '(?s)the TV looks again.*Lossless Scaling has begun' })
-As-Game 'tsdiscon.exe'
+Leave
 Must 'nor does that one stay over the game when the account is off the screen' (Until 60 { (Open LosslessScaling).Id -ne $ready })
 Must 'Punktfunk has started anew here too' (Until 60 { (Seen).seat.state -eq 'stopped' })
 & curl.exe -sSk -X POST -H "Authorization: Bearer $token" "$at/profiles/$id/wake"
@@ -731,15 +798,15 @@ Start-Sleep 14
 Ask end
 Must 'and is gone with the game' (Until 40 { (Open rehearsal).Count -eq 0 -and (Open play).Count -eq 0 -and (Open LosslessScaling).Count -eq 0 })
 [IO.File]::WriteAllText($endpoint, $own)
-Set-Content $tv $usual
+Tv-Is $usual
 
 Write-Host '== what had the other account stand back ends while the TV plays'
-Set-Content $tv $card
+Tv-Is $card
 Rest-Anew
 Must 'the other account stands back' (Until 40 { Stands-Back })
 $aside = Get-CimInstance Win32_Process -Filter "Name='rest.exe'" | Where-Object CommandLine -like '* aside *'
 Stop-Process -Id $aside.ProcessId -Force
-Set-Content $tv $usual
+Tv-Is $usual
 Rest-Anew
 Must 'it is back within a minute or so, and puts back what it had changed' (Until 100 { As-Before })
 
