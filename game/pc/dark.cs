@@ -16,6 +16,9 @@ class Darkness {
     static readonly TimeSpan Unattended = TimeSpan.FromSeconds(60);
     /// What could not be put back, as a mouse asleep behind its receiver, is tried again at the desk's next input, this far apart.
     static readonly TimeSpan Apart = TimeSpan.FromSeconds(5);
+    /// A monitor that gave no answer as the desk went dark, or was not on Windows' list yet, is asked again this far apart, this often.
+    static readonly TimeSpan Later = TimeSpan.FromSeconds(30);
+    const int Times = 10;
 
     /// There while the switch in LumaGame for PC is off (parts/dark.rs).
     readonly string off = Path.Combine(Path.GetDirectoryName(Assembly.GetExecutingAssembly().Location), "dark.off");
@@ -27,7 +30,8 @@ class Darkness {
     readonly object hands = new object();
     List<Lamp> lamps;
     volatile bool playing, hold, again = true, dark, pending;
-    long touched = DateTime.UtcNow.Ticks, tried;
+    long touched = DateTime.UtcNow.Ticks, tried, asked;
+    int left;
     bool streams, deaf;
 
     public Darkness() {
@@ -91,38 +95,63 @@ class Darkness {
             }
             lock (hands) {
                 if (due && !dark) Out();
+                else if (due && left > 0 && DateTime.UtcNow.Ticks - asked >= Later.Ticks) Rest();
                 else if (!due && (dark || again)) Back();
             }
         }
     }
 
-    /// The lights first, then the monitors, one after another; each is noted before it is changed. A monitor that gave no answer is asked
-    /// again at the end: the small one (MSR0418) is silent for seconds at a time.
+    /// The lights first, then the monitors, one after another. A monitor that gave no answer is asked again at the end, and after that by
+    /// `Rest`: the small one (MSR0418) is silent for seconds at a time.
     void Out() {
         hurry.Reset();
         var notes = Notes.Read(noted);
-        var quiet = new List<string>(File.Exists(gentle) ? File.ReadAllLines(gentle) : new string[0]);
         lamps = Lamp.All();
         dark = true;
         var said = new List<string>();
         for (int i = 2 * lamps.Count - 1; i >= 0 && Alone(); i--) {
             var lamp = lamps[i % lamps.Count];
-            var monitor = lamp as DeskMonitor;
-            if (i < lamps.Count && (monitor == null || notes.ContainsKey(lamp.Id))) continue;
-            if (monitor != null) monitor.ByBrightness = quiet.Contains(lamp.Id);
-            Try(lamp, delegate {
-                string was;
-                if (!notes.TryGetValue(lamp.Id, out was) && (was = lamp.Was()) == null) return;
-                notes[lamp.Id] = was;
-                Notes.Write(noted, notes);
-                notes[lamp.Id] = lamp.Out(was, hurry);
-                Notes.Write(noted, notes);
-                said.Add(lamp.Name.Split(' ')[0]);
-                if (monitor != null && monitor.ByBrightness) Gentle(lamp.Id);
-            });
+            if (i >= lamps.Count || lamp is DeskMonitor && !notes.ContainsKey(lamp.Id)) Dim(lamp, notes, said);
         }
         pending = notes.Count > 0;
-        Log.Say("nobody at the desk: dark: " + string.Join(", ", said.ToArray()));
+        left = Times;
+        asked = DateTime.UtcNow.Ticks;
+        var mute = lamps.FindAll(one => one is DeskMonitor && ((DeskMonitor)one).Silent).ConvertAll(one => one.Name);
+        Log.Say("nobody at the desk: dark: " + string.Join(", ", said.ToArray()) + (mute.Count > 0 ? "; no answer yet: " + string.Join(", ", mute.ToArray()) : ""));
+    }
+
+    /// The monitors that are not dark yet, while the desk is. One that was off by somebody's hand is left as it is.
+    void Rest() {
+        left--;
+        asked = DateTime.UtcNow.Ticks;
+        var notes = Notes.Read(noted);
+        var said = new List<string>();
+        foreach (var lamp in DeskMonitor.Here()) {
+            var known = lamps.Find(one => one.Id == lamp.Id) as DeskMonitor;
+            if (known != null && !known.Silent) continue;
+            if (!Alone()) return;
+            Dim(lamp, notes, said);
+            lamps.RemoveAll(one => one.Id == lamp.Id);
+            lamps.Insert(0, lamp);
+        }
+        pending = notes.Count > 0;
+        if (said.Count > 0) Log.Say("dark as well: " + string.Join(", ", said.ToArray()));
+    }
+
+    /// Puts one out, noted before it is changed.
+    void Dim(Lamp lamp, Dictionary<string, string> notes, List<string> said) {
+        var monitor = lamp as DeskMonitor;
+        if (monitor != null) monitor.ByBrightness = File.Exists(gentle) && Array.IndexOf(File.ReadAllLines(gentle), lamp.Id) >= 0;
+        Try(lamp, delegate {
+            string was;
+            if (!notes.TryGetValue(lamp.Id, out was) && (was = lamp.Was()) == null) return;
+            notes[lamp.Id] = was;
+            Notes.Write(noted, notes);
+            notes[lamp.Id] = lamp.Out(was, hurry);
+            Notes.Write(noted, notes);
+            said.Add(lamp.Name.Split(' ')[0]);
+            if (monitor != null && monitor.ByBrightness) Gentle(lamp.Id);
+        });
     }
 
     /// The monitors first. What does not come back stays noted.

@@ -64,6 +64,8 @@ public class DeskMonitor : Lamp {
     public string Path, Model;
     /// It once did not come back from standing by, or left Windows' list: brightness alone from then on.
     public bool ByBrightness;
+    /// It gave no answer when it was asked last.
+    public bool Silent;
 
     public static List<Lamp> Here() {
         var here = new List<Lamp>();
@@ -95,11 +97,14 @@ public class DeskMonitor : Lamp {
 
     public override string Was() {
         string was = null;
+        Silent = true;
         With(delegate(IntPtr its) {
             uint power, light, max;
             bool powers = Get(its, Power, out power, out max);
+            Silent = !powers;
             if (powers && power != Running) return;   // already off by somebody's hand: left as it is
             bool lit = Get(its, Brightness, out light, out max);
+            Silent &= !lit;
             was = Plan(powers && !ByBrightness, lit ? (int)light : -1);
         });
         return was;
